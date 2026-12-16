@@ -1,5 +1,10 @@
 import type { FighterState, SpriteFighterId } from './types'
 import {
+  createProceduralPortrait,
+  proceduralFrameCount,
+  proceduralSheetPath,
+} from './proceduralFighter'
+import {
   SPRITE_ANIMATION_PRIORITY,
   type SpriteAnimationConfig,
   type SpriteAnimationName,
@@ -7,7 +12,8 @@ import {
 } from './spriteAnimator'
 
 export type { SpriteAnimationConfig, SpriteAnimationName } from './spriteAnimator'
-export { SpriteAnimator, hasSpriteFrameEvent } from './spriteAnimator'
+export { SpriteAnimator, hasSpriteFrameEvent, getAttackFrameIndex, getSpritePlaybackLength } from './spriteAnimator'
+export { buildSpriteFrameLayouts, getCharacterWorldHeight, getSpriteSheetMetrics, POSE_HEIGHT } from './spriteLayout'
 
 export const REQUIRED_SPRITE_ANIMATIONS = [
   'idle',
@@ -97,6 +103,15 @@ export type SpriteFighterConfig = {
   portraitPath?: string
   frameWidth?: number
   frameHeight?: number
+  /** World height of the idle pose. Code-drawn fighters set it; others measure it. */
+  characterHeight?: number
+  /**
+   * True when every sheet is drawn at the same pixel scale (code-drawn art), so poses
+   * keep their real relative sizes instead of being normalized per sheet.
+   */
+  uniformPixelScale?: boolean
+  /** Builds a portrait image URL at runtime (for code-drawn fighters). */
+  portraitFactory?: () => string
   originX: number
   originY: number
   animations: SpriteAnimationCatalog
@@ -122,6 +137,7 @@ const animation = (
       | 'soundEventFrame'
       | 'fallbackAnimation'
       | 'cancelWindows'
+      | 'sequence'
     >
   > = {},
 ): SpriteAnimationConfig => {
@@ -187,11 +203,9 @@ const fighter1: SpriteFighterConfig = {
     dash: animation('fighter-1', 'dash', 5, 16, false, 'dash', {
       fallbackAnimation: 'walk',
     }),
-    jump: animation('fighter-1', 'jump', 4, 9, false, 'jump', { offsetY: -0.03 }),
-    block: animation('fighter-1', 'block', 3, 7, true, 'block', { scale: 0.98 }),
+    jump: animation('fighter-1', 'jump', 4, 9, false),
+    block: animation('fighter-1', 'block', 3, 7, true),
     lightPunch: animation('fighter-1', 'lightPunch', 6, 15, false, 'light-punch', {
-      scale: 0.98,
-      offsetX: 0.05,
       hitFrames: [2, 3],
       attackPhases: attackPhases([0, 1], [2, 3], [4, 5]),
       soundEventFrame: 2,
@@ -223,12 +237,16 @@ const fighter1: SpriteFighterConfig = {
         fallbackAnimation: 'kick',
       }),
     },
-    hit: animation('fighter-1', 'hit', 3, 11, false, 'hit', { offsetY: -0.02 }),
+    // The submitted fighter-1 hit.png actually contains a kick, so the hit reaction
+    // reuses the two reeling poses at the start of the KO sheet.
+    hit: animation('fighter-1', 'hit', 6, 11, false, 'ko', { sequence: [0, 1, 1] }),
+    // Played by gameplay progress: fall, lie still, then rise back up.
     knockdown: animation('fighter-1', 'knockdown', 6, 9, false, 'knockdown', {
       fallbackAnimation: 'ko',
+      sequence: [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 4, 3, 2, 1, 0],
     }),
-    ko: animation('fighter-1', 'ko', 6, 7, false, 'ko', { scale: 1.04, offsetY: -0.04 }),
-    victory: animation('fighter-1', 'victory', 4, 7, true, 'victory', { scale: 1.02 }),
+    ko: animation('fighter-1', 'ko', 6, 7, false),
+    victory: animation('fighter-1', 'victory', 4, 7, true),
   },
 }
 
@@ -249,11 +267,9 @@ const fighter2: SpriteFighterConfig = {
     dash: animation('fighter-2', 'dash', 5, 16, false, 'dash', {
       fallbackAnimation: 'walk',
     }),
-    jump: animation('fighter-2', 'jump', 4, 9, false, 'jump', { offsetY: -0.03 }),
-    block: animation('fighter-2', 'block', 3, 7, true, 'block', { scale: 0.98 }),
+    jump: animation('fighter-2', 'jump', 4, 9, false),
+    block: animation('fighter-2', 'block', 3, 7, true),
     lightPunch: animation('fighter-2', 'lightPunch', 6, 15, false, 'light-punch', {
-      scale: 0.98,
-      offsetX: 0.05,
       hitFrames: [2, 3],
       attackPhases: attackPhases([0, 1], [2, 3], [4, 5]),
       soundEventFrame: 2,
@@ -283,19 +299,83 @@ const fighter2: SpriteFighterConfig = {
         fallbackAnimation: 'kick',
       }),
     },
-    hit: animation('fighter-2', 'hit', 3, 11, false, 'hit', { offsetY: -0.02 }),
+    hit: animation('fighter-2', 'hit', 3, 11, false),
+    // Played by gameplay progress: fall, lie still, then rise back up.
     knockdown: animation('fighter-2', 'knockdown', 6, 9, false, 'knockdown', {
       fallbackAnimation: 'ko',
+      sequence: [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 4, 3, 2, 1, 0],
     }),
-    ko: animation('fighter-2', 'ko', 6, 7, false, 'ko', { scale: 1.04, offsetY: -0.04 }),
-    victory: animation('fighter-2', 'victory', 4, 7, true, 'victory', { scale: 1.02 }),
+    ko: animation('fighter-2', 'ko', 6, 7, false),
+    victory: animation('fighter-2', 'victory', 4, 7, true),
+  },
+}
+
+// BOG BOXER is drawn in code (see proceduralFighter.ts); its sheets are generated at
+// runtime under `procedural:` paths and flow through the same renderer as PNG sheets.
+const proceduralAnimation = (
+  name: SpriteAnimationName,
+  fps: number,
+  loop: boolean,
+  tuning: Parameters<typeof animation>[6] = {},
+): SpriteAnimationConfig => ({
+  ...animation('fighter-3', name, proceduralFrameCount(name), fps, loop, name, tuning),
+  file: proceduralSheetPath('fighter-3', name),
+})
+
+const fighter3: SpriteFighterConfig = {
+  id: 'fighter-3',
+  name: 'BOG BOXER',
+  sourceFacing: 1,
+  scale: 2.7,
+  characterHeight: 2.62,
+  uniformPixelScale: true,
+  horizontalOffset: 0,
+  verticalOffset: 0,
+  originX: 0.5,
+  originY: 0,
+  portraitFactory: createProceduralPortrait,
+  animations: {
+    idle: proceduralAnimation('idle', 8, true),
+    walk: proceduralAnimation('walk', 12, true),
+    dash: proceduralAnimation('dash', 18, false),
+    jump: proceduralAnimation('jump', 10, false),
+    block: proceduralAnimation('block', 8, true),
+    lightPunch: proceduralAnimation('lightPunch', 16, false, {
+      hitFrames: [2, 3],
+      attackPhases: attackPhases([0, 1], [2, 3], [4, 5]),
+      soundEventFrame: 2,
+    }),
+    heavyPunch: proceduralAnimation('heavyPunch', 12, false, {
+      hitFrames: [3, 4],
+      attackPhases: attackPhases([0, 1, 2], [3, 4], [5, 6]),
+      soundEventFrame: 3,
+    }),
+    kick: proceduralAnimation('kick', 13, false, {
+      hitFrames: [3, 4],
+      attackPhases: attackPhases([0, 1, 2], [3, 4], [5, 6]),
+      soundEventFrame: 3,
+    }),
+    special: proceduralAnimation('special', 11, false, {
+      hitFrames: [4, 5],
+      attackPhases: attackPhases([0, 1, 2, 3], [4, 5], [6, 7]),
+      soundEventFrame: 4,
+    }),
+    hit: proceduralAnimation('hit', 11, false),
+    knockdown: proceduralAnimation('knockdown', 9, false, {
+      sequence: [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 4, 3, 2, 1, 0],
+    }),
+    ko: proceduralAnimation('ko', 7, false),
+    victory: proceduralAnimation('victory', 8, true),
   },
 }
 
 export const SPRITE_FIGHTERS: Record<SpriteFighterId, SpriteFighterConfig> = {
   'fighter-1': fighter1,
   'fighter-2': fighter2,
+  'fighter-3': fighter3,
 }
+
+export const isProceduralSheet = (file: string) => file.startsWith('procedural:')
 
 export const SPRITE_FIGHTER_OPTIONS = Object.values(SPRITE_FIGHTERS)
 
@@ -329,6 +409,7 @@ export const countSpriteAnimationFallbacks = (config: SpriteFighterConfig) =>
 export const getFighterVisualState = (fighter: FighterState) => {
   if (fighter.ko) return 'knocked out'
   if (fighter.victorious) return 'victory'
+  if (fighter.knockdown > 0) return 'knocked down'
   if (fighter.hitStun > 0) return 'hit stun'
   if (fighter.blockStun > 0) return 'block stun'
   if (fighter.blocking) return 'blocking'
@@ -341,6 +422,7 @@ export const getFighterVisualState = (fighter: FighterState) => {
 export const getSpriteAnimation = (fighter: FighterState): SpriteAnimationName => {
   if (fighter.ko) return 'ko'
   if (fighter.victorious) return 'victory'
+  if (fighter.knockdown > 0) return 'knockdown'
   if (fighter.hitStun > 0) return 'hit'
   if (fighter.blocking || fighter.blockStun > 0) return 'block'
   if (fighter.attack?.type === 'special') return 'special'

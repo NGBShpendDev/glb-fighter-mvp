@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { P2_CONTROL_OPTIONS } from '../game/ai'
 import { countSpriteAnimationFallbacks, SPRITE_ANIMATION_NAMES, SPRITE_FIGHTER_OPTIONS } from '../game/spriteFighters'
 import type { PlayerId, SpriteFighterId } from '../game/types'
@@ -9,6 +10,10 @@ const FighterPicker = ({ id }: { id: PlayerId }) => {
   const setFighterSprite = useGameStore((state) => state.setFighterSprite)
   const config = SPRITE_FIGHTER_OPTIONS.find((fighter) => fighter.id === loadout.spriteFighterId)!
   const fallbackCount = countSpriteAnimationFallbacks(config)
+  const portrait = useMemo(
+    () => config.portraitPath ?? config.portraitFactory?.() ?? config.anchorPath,
+    [config],
+  )
   const label = id === 'p1' ? 'FIGHTER 1' : 'FIGHTER 2'
 
   return (
@@ -20,8 +25,8 @@ const FighterPicker = ({ id }: { id: PlayerId }) => {
         <strong>{loadout.name}</strong>
       </div>
       <div className="fighter-picker__portrait">
-        {config.portraitPath || config.anchorPath ? (
-          <img src={config.portraitPath ?? config.anchorPath} alt={`${config.name} portrait`} />
+        {portrait ? (
+          <img src={portrait} alt={`${config.name} portrait`} />
         ) : (
           <span>SPRITE</span>
         )}

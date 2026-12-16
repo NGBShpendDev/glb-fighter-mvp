@@ -3,6 +3,7 @@ import { resolveSpriteAnimations, SPRITE_FIGHTERS } from '../../game/spriteFight
 import type { PlayerId, SpriteAssetDiagnostic } from '../../game/types'
 import { useGameStore } from '../../store/gameStore'
 import { SpriteFighter } from './SpriteFighter'
+import './proceduralSheets'
 import { preloadSafeTextures } from '../assets/useSafeTexture'
 
 export const FighterRenderer = ({ id }: { id: PlayerId }) => {

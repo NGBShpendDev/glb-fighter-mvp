@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber'
-import { useRef } from 'react'
+import { useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { ATTACKS } from '../game/constants'
+import { getAttackDuration, GROUND_Y } from '../game/constants'
 import { getAttackHitbox, getHurtbox } from '../game/hitboxes'
 import type { PlayerId } from '../game/types'
 import { useGameStore } from '../store/gameStore'
@@ -31,6 +31,50 @@ const DebugBoxes = ({ id }: { id: PlayerId }) => {
   )
 }
 
+let shadowTexture: THREE.Texture | null = null
+const getShadowTexture = () => {
+  if (shadowTexture) return shadowTexture
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const context = canvas.getContext('2d')
+  if (context) {
+    const gradient = context.createRadialGradient(64, 64, 0, 64, 64, 64)
+    gradient.addColorStop(0, 'rgba(0, 0, 0, 0.75)')
+    gradient.addColorStop(0.55, 'rgba(0, 0, 0, 0.45)')
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)')
+    context.fillStyle = gradient
+    context.fillRect(0, 0, 128, 128)
+  }
+  shadowTexture = new THREE.CanvasTexture(canvas)
+  return shadowTexture
+}
+
+/** Soft contact shadow that stays on the floor and shrinks as the fighter leaves it. */
+const ContactShadow = ({ id }: { id: PlayerId }) => {
+  const shadow = useRef<THREE.Mesh>(null)
+  const material = useRef<THREE.MeshBasicMaterial>(null)
+  const texture = useMemo(() => getShadowTexture(), [])
+
+  useFrame(() => {
+    const fighter = useGameStore.getState().fighters[id]
+    if (!shadow.current || !material.current) return
+    const height = Math.max(0, fighter.y - GROUND_Y)
+    const lift = Math.min(1, height / 2.2)
+    const lying = fighter.ko || fighter.knockdown > 0 ? 1.5 : 1
+    shadow.current.position.set(fighter.x, GROUND_Y - 0.015, 0.02)
+    shadow.current.scale.set(1.5 * lying * (1 - lift * 0.45), 0.55 * (1 - lift * 0.45), 1)
+    material.current.opacity = 0.62 * (1 - lift * 0.6)
+  })
+
+  return (
+    <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
+      <planeGeometry args={[1, 1]} />
+      <meshBasicMaterial ref={material} map={texture} transparent depthWrite={false} toneMapped={false} />
+    </mesh>
+  )
+}
+
 export const FighterController = ({ id }: { id: PlayerId }) => {
   const root = useRef<THREE.Group>(null)
   const skin = useRef<THREE.Group>(null)
@@ -56,8 +100,7 @@ export const FighterController = ({ id }: { id: PlayerId }) => {
     }
 
     if (fighter.attack) {
-      const spec = ATTACKS[fighter.attack.type]
-      const progress = fighter.attack.elapsed / spec.duration
+      const progress = fighter.attack.elapsed / getAttackDuration(fighter, fighter.attack.type)
       const pulse = Math.sin(progress * Math.PI)
       targetPosition.current.x =
         fighter.facing * pulse * (fighter.attack.type === 'special' ? 0.38 : 0.2)
@@ -103,13 +146,14 @@ export const FighterController = ({ id }: { id: PlayerId }) => {
   const specialActive = useGameStore((state) => state.fighters[id].attack?.type === 'special')
   const debugHitboxes = useGameStore((state) => state.debugHitboxes)
   return (
+    <>
+    <ContactShadow id={id} />
     <group ref={root}>
       <group ref={skin}>
         <FighterRenderer id={id} />
       </group>
       {specialActive && (
         <group position={[0, 1.35, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <pointLight color={accent} intensity={3.4} distance={4} />
           <mesh>
             <torusGeometry args={[0.88, 0.045, 8, 30]} />
             <meshBasicMaterial color={accent} transparent opacity={0.72} />
@@ -122,5 +166,6 @@ export const FighterController = ({ id }: { id: PlayerId }) => {
       )}
       {debugHitboxes && <DebugBoxes id={id} />}
     </group>
+    </>
   )
 }

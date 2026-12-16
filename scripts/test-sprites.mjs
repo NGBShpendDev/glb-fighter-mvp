@@ -47,6 +47,12 @@ try {
     SPRITE_OPTIONAL_FALLBACKS,
     SPRITE_PRODUCTION_SPEC,
     SpriteAnimator,
+    buildSpriteFrameLayouts,
+    getCharacterWorldHeight,
+    getSpriteSheetMetrics,
+    getAttackFrameIndex,
+    getSpritePlaybackLength,
+    POSE_HEIGHT,
   } = await import(
     `${pathToFileURL(output).href}?test=${Date.now()}`
   )
@@ -94,7 +100,8 @@ try {
 
   for (const [id, config] of Object.entries(SPRITE_FIGHTERS)) {
     const resolvedAnimations = resolveSpriteAnimations(config)
-    await access(`public/assets/fighters/${id}`)
+    const procedural = Object.values(config.animations).every((animation) => animation.file.startsWith('procedural:'))
+    if (!procedural) await access(`public/assets/fighters/${id}`)
     assert(config.scale > 0, `${id} sprite scale is positive`)
     assert(Math.abs(config.sourceFacing) === 1, `${id} declares a left- or right-facing source sprite direction`)
     assert(config.originX >= 0 && config.originX <= 1 && config.originY >= 0 && config.originY <= 1, `${id} exposes a normalized sprite pivot`)
@@ -108,7 +115,10 @@ try {
       `${id} config includes every required animation`,
     )
     assert(
-      expectedAnimations.every((name) => resolvedAnimations[name].file.startsWith('/assets/fighters/')),
+      expectedAnimations.every(
+        (name) =>
+          resolvedAnimations[name].file.startsWith(procedural ? `procedural:${id}/` : '/assets/fighters/'),
+      ),
       `${id} resolved animation paths use Vite public asset URLs`,
     )
     assert(
@@ -138,7 +148,7 @@ try {
     heavyPunch: 7,
     kick: 7,
     special: 8,
-    hit: 3,
+    hit: 6, // reuses the 6-frame KO sheet; see the hit reaction test below
     knockdown: 6,
     ko: 6,
     victory: 4,
@@ -332,6 +342,66 @@ try {
     stepRequest: 0,
   })
   assert(heldKo.finished && heldKo.frameIndex === fighter1.animations.ko.frameCount - 1, 'KO plays once and holds its final frame')
+
+  // Sprite layout: every sheet must be measured, and every pose drawn at a consistent size
+  // with its feet on the ground, whatever canvas size the sheet was exported at.
+  for (const [fighterId, config] of Object.entries(SPRITE_FIGHTERS)) {
+    const resolved = resolveSpriteAnimations(config)
+    const characterHeight = getCharacterWorldHeight(config)
+    for (const [name, animation] of Object.entries(resolved)) {
+      if (!animation.file.startsWith('/')) continue
+      const metrics = getSpriteSheetMetrics(animation.file)
+      const image = decodePng(await readFile(`public${animation.file}`))
+      assert(
+        metrics && metrics.width === image.width && metrics.height === image.height && metrics.frames.length === animation.frameCount,
+        `${fighterId} ${name} has up-to-date pose metrics (run npm run measure:sprites after changing sheets)`,
+      )
+      const layouts = buildSpriteFrameLayouts(config, name, animation)
+      const tallest = Math.max(...layouts.map((frame) => frame.height))
+      const expected = characterHeight * POSE_HEIGHT[name] * (animation.scale ?? 1)
+      assert(
+        Math.abs(tallest - expected) / expected < 0.05,
+        `${fighterId} ${name} is drawn at the same body size as idle, not at its canvas size`,
+      )
+      assert(
+        layouts.every((frame) => Math.abs(frame.y - frame.height / 2 - (config.verticalOffset + (animation.offsetY ?? 0))) < characterHeight * 0.01),
+        `${fighterId} ${name} keeps every frame's feet on the ground line`,
+      )
+      assert(
+        layouts.every((frame) => frame.u0 >= 0 && frame.u1 <= 1 && frame.u1 > frame.u0 && frame.v1 > frame.v0),
+        `${fighterId} ${name} crops each pose inside its sheet`,
+      )
+    }
+  }
+
+  // Attacks follow gameplay timing, and the frame you see is the frame that hits.
+  const syncAnimator = new SpriteAnimator('idle')
+  const lightPunch = resolvedFighter1Animations.lightPunch
+  const step = (desiredAnimation, progress, delta = 1 / 60) =>
+    syncAnimator.update({
+      animations: resolvedFighter1Animations,
+      desiredAnimation,
+      delta,
+      frozen: false,
+      paused: false,
+      stepRequest: 0,
+      progress,
+    })
+  step('lightPunch', 0)
+  const midPunch = step('lightPunch', 0.5)
+  assert(
+    midPunch.frameIndex === getAttackFrameIndex(lightPunch, 0.16, 0.32),
+    'attack animation frame matches the hitbox frame at the same point of the move',
+  )
+  const nextPunch = step('lightPunch', 0.05)
+  assert(nextPunch.entered && nextPunch.frameIndex === 0, 'a repeated attack restarts its animation from the first frame')
+  step('lightPunch', 0.9)
+  const afterPunch = step('walk', undefined)
+  assert(afterPunch.animation === 'walk', 'an attack animation ends as soon as the move ends instead of sliding into walk')
+  assert(
+    getSpritePlaybackLength(fighter1.animations.hit) === 3 && fighter1.animations.hit.file.endsWith('/ko.png'),
+    'fighter-1 hit reaction uses reeling poses instead of the mislabelled kick sheet',
+  )
 } finally {
   await rm(directory, { recursive: true, force: true })
 }

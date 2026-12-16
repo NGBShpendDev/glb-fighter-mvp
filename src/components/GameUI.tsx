@@ -8,6 +8,7 @@ import {
   SPRITE_FIGHTERS,
 } from '../game/spriteFighters'
 import type { SpriteAnimationName } from '../game/spriteAnimator'
+import { ROUNDS_TO_WIN } from '../game/constants'
 import type { PlayerId } from '../game/types'
 import { useGameStore } from '../store/gameStore'
 import { CharacterSelect } from './CharacterSelect'
@@ -20,6 +21,7 @@ const HealthBar = ({ player }: { player: 'p1' | 'p2' }) => {
   const meter = useGameStore((state) => state.fighters[player].meter)
   const specialMove = useGameStore((state) => state.fighters[player].specialMove)
   const spriteDiagnostic = useGameStore((state) => state.spriteDiagnostics[player])
+  const wins = useGameStore((state) => state.roundWins[player])
   const status = useGameStore((state) => {
     const fighter = state.fighters[player]
     return fighter.blocking ? 'GUARD' : fighter.hitStun > 0 ? 'STUN' : fighter.cooldown > 0 ? 'RECOVER' : 'READY'
@@ -33,6 +35,7 @@ const HealthBar = ({ player }: { player: 'p1' | 'p2' }) => {
       <div className="arcade-health-shell">
         <UiAtlasSprite region={`hud-${player}`} />
         <div className="health-frame">
+          <div className="health-trail" style={{ width: `${health}%` }} />
           <div className="health-fill" style={{ width: `${health}%` }} />
           <div className="health-chip" style={{ width: `${100 - health}%` }} />
           <div className="health-frame__shine" />
@@ -41,6 +44,11 @@ const HealthBar = ({ player }: { player: 'p1' | 'p2' }) => {
       </div>
       <div className="fighter-hud__meta">
         <span>{health.toString().padStart(3, '0')}</span>
+        <span className="round-pips" aria-label={`${wins} rounds won`}>
+          {Array.from({ length: ROUNDS_TO_WIN }, (_, index) => (
+            <em className={index < wins ? 'round-pip round-pip--won' : 'round-pip'} key={index} />
+          ))}
+        </span>
         <i>{status}</i>
       </div>
       <div className="meter-frame">
@@ -50,6 +58,33 @@ const HealthBar = ({ player }: { player: 'p1' | 'p2' }) => {
       <div className={`fighter-sprite-status fighter-sprite-status--${spriteDiagnostic.status}`}>
         SPRITE {spriteDiagnostic.status === 'error' ? `FALLBACK // ${spriteDiagnostic.animation}` : spriteDiagnostic.status.toUpperCase()}
       </div>
+    </div>
+  )
+}
+
+const ComboCounter = ({ player }: { player: PlayerId }) => {
+  const count = useGameStore((state) => (state.fighters[player].comboTimer > 0 ? state.fighters[player].comboShown : 0))
+  if (count < 2) return null
+  return (
+    <div className={`combo-counter combo-counter--${player}`} key={count}>
+      <b>{count}</b>
+      <span>HITS</span>
+    </div>
+  )
+}
+
+const RoundResultBanner = () => {
+  const show = useGameStore((state) => state.phase === 'ko' && state.matchWinner === null)
+  const winner = useGameStore((state) => state.winner)
+  const winnerName = useGameStore((state) => (state.winner ? state.fighters[state.winner].name : null))
+  const timeOut = useGameStore((state) => state.fighters.p1.health > 0 && state.fighters.p2.health > 0)
+  const perfect = useGameStore((state) => state.perfect)
+  if (!show) return null
+  return (
+    <div className="round-result">
+      <span className="round-result__word">{timeOut ? 'TIME' : winner ? 'K.O.' : 'DOUBLE K.O.'}</span>
+      {perfect && <strong className="perfect-word">PERFECT</strong>}
+      <span className="round-result__winner">{winnerName ? `${winnerName} WINS THE ROUND` : 'DRAW ROUND'}</span>
     </div>
   )
 }
@@ -220,7 +255,7 @@ const TitleScreen = () => {
 }
 
 const KoScreen = () => {
-  const winner = useGameStore((state) => state.winner)
+  const winner = useGameStore((state) => (state.matchWinner === 'draw' ? null : state.matchWinner))
   const winnerName = useGameStore((state) => (winner ? state.fighters[winner].name : 'DRAW'))
   const rematch = useGameStore((state) => state.rematch)
   const perfect = useGameStore((state) => state.perfect)
@@ -231,7 +266,7 @@ const KoScreen = () => {
       <div className="ko-card">
         <UiAtlasSprite region="panel" />
         <UiAtlasSprite region="ko" />
-        <span className="ko-word">K.O.</span>
+        <span className="ko-word">{winner ? 'K.O.' : 'DRAW'}</span>
         {perfect && <strong className="perfect-word">PERFECT</strong>}
         <span className="eyebrow">{winner ? 'WINNER' : 'EVEN MATCH'}</span>
         <h2>{winnerName}</h2>
@@ -277,11 +312,22 @@ export const GameUI = () => {
   const phase = useGameStore((state) => state.phase)
   const timer = useGameStore((state) => Math.ceil(state.timer))
   const impactFlash = useGameStore((state) => state.shake > 0.25)
+  const superFlash = useGameStore((state) =>
+    (['p1', 'p2'] as const).some(
+      (id) => state.fighters[id].attack?.type === 'special' && state.fighters[id].attack!.elapsed < 0.3,
+    ),
+  )
   const debugHitboxes = useGameStore((state) => state.debugHitboxes)
   const debugSprites = useGameStore((state) => state.debugSprites)
-  const roundCallout = useGameStore((state) =>
-    state.phase === 'fight' && state.roundIntro > 0 ? (state.roundIntro > 0.82 ? 'ROUND 1' : 'FIGHT!') : null,
-  )
+  const round = useGameStore((state) => state.round)
+  const roundCallout = useGameStore((state) => {
+    if (state.phase !== 'fight' || state.roundIntro <= 0) return null
+    if (state.roundIntro <= 0.82) return 'FIGHT!'
+    const finalRound =
+      state.roundWins.p1 === ROUNDS_TO_WIN - 1 && state.roundWins.p2 === ROUNDS_TO_WIN - 1
+    return finalRound ? 'FINAL ROUND' : `ROUND ${state.round}`
+  })
+  const showMatchResult = useGameStore((state) => state.phase === 'ko' && state.matchWinner !== null)
   const soundEnabled = useGameStore((state) => state.soundEnabled)
   const toggleSound = useGameStore((state) => state.toggleSound)
   const togglePause = useGameStore((state) => state.togglePause)
@@ -292,12 +338,13 @@ export const GameUI = () => {
       <header className="hud">
         <HealthBar player="p1" />
         <div className="round-clock">
-          <span>ROUND 01</span>
+          <span>ROUND {round.toString().padStart(2, '0')}</span>
           <b>{timer.toString().padStart(2, '0')}</b>
         </div>
         <HealthBar player="p2" />
       </header>
       <div className={`impact-flash ${impactFlash ? 'impact-flash--active' : ''}`} />
+      <div className={`super-flash ${superFlash ? 'super-flash--active' : ''}`} />
       <div className="debug-note">
         <kbd>B</kbd> HITBOXES {debugHitboxes ? 'ON' : 'OFF'} // <kbd>V</kbd> SPRITE DEBUG {debugSprites ? 'ON' : 'OFF'}
       </div>
@@ -310,14 +357,17 @@ export const GameUI = () => {
           PAUSE <kbd>ESC</kbd>
         </button>
       )}
+      <ComboCounter player="p1" />
+      <ComboCounter player="p2" />
+      <RoundResultBanner />
       {roundCallout && (
-        <div className={`round-callout round-callout--${roundCallout === 'FIGHT!' ? 'fight' : 'round'}`}>
+        <div className={`round-callout round-callout--${roundCallout === 'FIGHT!' ? 'fight' : 'round'}`} key={roundCallout}>
           <UiAtlasSprite region={roundCallout === 'FIGHT!' ? 'fight' : 'round'} />
           <span>{roundCallout}</span>
         </div>
       )}
       {phase === 'title' && <TitleScreen />}
-      {phase === 'ko' && <KoScreen />}
+      {showMatchResult && <KoScreen />}
       {phase === 'paused' && <PauseScreen />}
     </>
   )

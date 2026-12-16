@@ -13,8 +13,33 @@ const textureCache = new Map<string, THREE.Texture>()
 const textureRequests = new Map<string, Promise<THREE.Texture>>()
 const textureErrors = new Set<string>()
 
-const loadTexture = (imagePath: string) => {
-  const cachedTexture = textureCache.get(imagePath)
+type ProceduralTextureFactory = () => THREE.Texture
+
+const proceduralTextures = new Map<string, ProceduralTextureFactory>()
+
+/** Code-drawn art registers a factory under a `procedural:` path instead of a PNG. */
+export const registerProceduralTexture = (imagePath: string, factory: ProceduralTextureFactory) => {
+  proceduralTextures.set(imagePath, factory)
+}
+
+/** Returns an already loaded texture without waiting a render, or null. */
+export const getCachedTexture = (imagePath?: string) => {
+  if (!imagePath) return null
+  const cached = textureCache.get(imagePath)
+  if (cached) return cached
+  const factory = proceduralTextures.get(imagePath)
+  if (!factory) return null
+  const texture = factory()
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.needsUpdate = true
+  textureCache.set(imagePath, texture)
+  return texture
+}
+
+export const hasTextureFailed = (imagePath?: string) => Boolean(imagePath && textureErrors.has(imagePath))
+
+export const loadTexture = (imagePath: string) => {
+  const cachedTexture = getCachedTexture(imagePath)
   if (cachedTexture) return Promise.resolve(cachedTexture)
 
   const pendingRequest = textureRequests.get(imagePath)
@@ -59,38 +84,37 @@ export const preloadSafeTextures = (imagePaths: string[]) => {
 }
 
 export const useSafeTexture = (imagePath?: string): SafeTexture => {
-  const [result, setResult] = useState<SafeTexture>({ texture: null, status: 'idle' })
+  const [result, setResult] = useState<SafeTexture & { path?: string }>(() => {
+    const cached = getCachedTexture(imagePath)
+    return cached ? { texture: cached, status: 'loaded', path: imagePath } : { texture: null, status: 'idle', path: imagePath }
+  })
 
   useEffect(() => {
     if (!imagePath) {
-      setResult({ texture: null, status: 'idle' })
+      setResult({ texture: null, status: 'idle', path: imagePath })
       return
     }
 
-    const cachedTexture = textureCache.get(imagePath)
+    const cachedTexture = getCachedTexture(imagePath)
     if (cachedTexture) {
-      setResult({ texture: cachedTexture, status: 'loaded' })
+      setResult({ texture: cachedTexture, status: 'loaded', path: imagePath })
       return
     }
 
     if (textureErrors.has(imagePath)) {
-      setResult({ texture: null, status: 'error' })
+      setResult({ texture: null, status: 'error', path: imagePath })
       return
     }
 
     let active = true
-    setResult({ texture: null, status: 'loading' })
+    setResult({ texture: null, status: 'loading', path: imagePath })
 
     void loadTexture(imagePath)
       .then((texture) => {
-        if (active) {
-        setResult({ texture, status: 'loaded' })
-        }
+        if (active) setResult({ texture, status: 'loaded', path: imagePath })
       })
       .catch(() => {
-        if (active) {
-        setResult({ texture: null, status: 'error' })
-        }
+        if (active) setResult({ texture: null, status: 'error', path: imagePath })
       })
 
     return () => {
@@ -98,5 +122,11 @@ export const useSafeTexture = (imagePath?: string): SafeTexture => {
     }
   }, [imagePath])
 
-  return result
+  // Never hand back the previous path's texture while the effect above catches up:
+  // a stale texture drawn with the new path's frame layout is a one-frame glitch.
+  if (result.path !== imagePath) {
+    const cached = getCachedTexture(imagePath)
+    return cached ? { texture: cached, status: 'loaded' } : { texture: null, status: imagePath ? 'loading' : 'idle' }
+  }
+  return { texture: result.texture, status: result.status }
 }

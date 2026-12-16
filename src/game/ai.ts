@@ -6,6 +6,11 @@ type AiDifficulty = {
   preferredRange: [number, number]
   attackChance: number
   kickChance: number
+  heavyChance: number
+  /** Chance to cancel a connected hit into a stronger move (a combo). */
+  comboChance: number
+  /** Chance to spend a full special meter when in range. */
+  specialChance: number
   blockChance: number
   jumpChance: number
   retreatChance: number
@@ -26,6 +31,9 @@ export const AI_DIFFICULTIES: Record<Exclude<P2ControlMode, 'player'>, AiDifficu
     preferredRange: [1.1, 2.25],
     attackChance: 0.34,
     kickChance: 0.28,
+    heavyChance: 0.12,
+    comboChance: 0,
+    specialChance: 0.05,
     blockChance: 0.12,
     jumpChance: 0.06,
     retreatChance: 0.3,
@@ -36,7 +44,10 @@ export const AI_DIFFICULTIES: Record<Exclude<P2ControlMode, 'player'>, AiDifficu
     reactionTime: [0.34, 0.58],
     preferredRange: [1.2, 1.95],
     attackChance: 0.54,
-    kickChance: 0.4,
+    kickChance: 0.36,
+    heavyChance: 0.24,
+    comboChance: 0.3,
+    specialChance: 0.25,
     blockChance: 0.34,
     jumpChance: 0.12,
     retreatChance: 0.46,
@@ -47,7 +58,10 @@ export const AI_DIFFICULTIES: Record<Exclude<P2ControlMode, 'player'>, AiDifficu
     reactionTime: [0.18, 0.34],
     preferredRange: [1.18, 1.72],
     attackChance: 0.7,
-    kickChance: 0.52,
+    kickChance: 0.4,
+    heavyChance: 0.3,
+    comboChance: 0.7,
+    specialChance: 0.55,
     blockChance: 0.58,
     jumpChance: 0.16,
     retreatChance: 0.62,
@@ -70,6 +84,7 @@ const emptyInput = (): FighterInput => ({
 let reactionTimer = 0
 let heldInput = emptyInput()
 let releaseTaps = false
+let comboDecisionFor: string | null = null
 
 const between = ([min, max]: [number, number]) => min + Math.random() * (max - min)
 const withoutTaps = (input: FighterInput): FighterInput => ({
@@ -86,6 +101,15 @@ export const resetP2Ai = () => {
   reactionTimer = 0
   heldInput = emptyInput()
   releaseTaps = false
+  comboDecisionFor = null
+}
+
+const pickComboFollowUp = (fighter: FighterState): Partial<FighterInput> | null => {
+  if (!fighter.attack) return null
+  if (fighter.meter >= 60 && fighter.attack.type !== 'special') return { special: true }
+  if (fighter.attack.type === 'light') return Math.random() < 0.5 ? { heavyPunch: true } : { kick: true }
+  if (fighter.attack.type === 'kick') return { heavyPunch: true }
+  return null
 }
 
 export const getP2AiInput = (
@@ -95,6 +119,22 @@ export const getP2AiInput = (
   delta: number,
 ): FighterInput => {
   reactionTimer -= delta
+  const config = AI_DIFFICULTIES[mode]
+
+  // Combo reflex: right after one of its hits connects, the AI decides once whether to
+  // cancel into a stronger move, using the same inputs a player would press.
+  if (fighter.attack?.connected && comboDecisionFor !== fighter.attack.type) {
+    comboDecisionFor = fighter.attack.type
+    const followUp = Math.random() < config.comboChance ? pickComboFollowUp(fighter) : null
+    if (followUp) {
+      heldInput = { ...emptyInput(), ...followUp }
+      releaseTaps = true
+      reactionTimer = Math.max(reactionTimer, 0.08)
+      return heldInput
+    }
+  }
+  if (!fighter.attack) comboDecisionFor = null
+
   if (reactionTimer > 0) {
     if (releaseTaps) {
       heldInput = withoutTaps(heldInput)
@@ -103,7 +143,6 @@ export const getP2AiInput = (
     return heldInput
   }
 
-  const config = AI_DIFFICULTIES[mode]
   reactionTimer = between(config.reactionTime)
   const next = emptyInput()
   const distance = Math.abs(opponent.x - fighter.x)
@@ -125,14 +164,18 @@ export const getP2AiInput = (
   } else if (distance < config.preferredRange[0] && Math.random() < config.retreatChance) {
     next.moveRight = opponentDirection === -1
     next.moveLeft = opponentDirection === 1
+  } else if (distance < 2.1 && fighter.meter >= 60 && Math.random() < config.specialChance) {
+    next.special = true
   } else if (distance < 1.7 && Math.random() < config.attackChance) {
-    if (Math.random() < config.kickChance) next.kick = true
+    const roll = Math.random()
+    if (roll < config.heavyChance) next.heavyPunch = true
+    else if (roll < config.heavyChance + config.kickChance) next.kick = true
     else next.lightPunch = true
   }
 
   if (fighter.grounded && !next.block && Math.random() < config.jumpChance) next.jump = true
 
   heldInput = next
-  releaseTaps = next.jump || next.lightPunch || next.kick
+  releaseTaps = next.jump || next.lightPunch || next.kick || next.heavyPunch || next.special
   return heldInput
 }
