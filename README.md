@@ -6,13 +6,18 @@ The game is sprite-only. Gameplay logic, invisible hitboxes, movement, AI, and v
 
 ## Features
 
-- Two selectable sprite fighters with horizontal flipping so opponents face each other
+- Three selectable fighters: two painted sprite fighters and BOG BOXER, a frog boxer drawn entirely in code
+- Best-of-three rounds with round pips, automatic next round and a FINAL ROUND call
+- Combos: a connected attack cancels into a stronger one (light > kick/heavy > special), with a hit counter and damage scaling
+- 0.15s input buffer, so moves pressed during hit stop or the end of a move still come out
+- Unblocked specials knock the opponent down; they can't be hit until they get back up
 - 2.5D side-view arena with a layered custom street stage and procedural fallback stage
 - Player 1 keyboard controls and configurable Player 2 AI or keyboard control
 - Walk, jump, dash, block, light punch, heavy punch, kick, and meter-backed special attacks
 - Health bars, round timer, hit stun, block stun, knockback, KO, pause, restart, and rematch
 - Sprite-sheet VFX for hit sparks, block sparks, dust puffs, and energy slashes
-- Screen shake, hit stop, KO slow motion, stage parallax, and CSS-first arcade UI
+- Screen shake, hit stop, KO slow motion and camera close-up, stage parallax, and CSS-first arcade UI
+- White hit flash, tinted afterimages on fast moves, contact shadows, a special-move screen dim and a draining damage trail on health bars
 - Generated fallback silhouettes when optional fighter sheets fail to load
 
 ## Local Development
@@ -41,7 +46,9 @@ npm run build
 
 `npm run audit:sprites` prints a repeatable fighter-by-fighter asset report: present and missing files, broken config references, unused PNGs, non-integer frame widths, and likely baked checkerboard backgrounds. If a generated sheet accidentally includes a neutral checkerboard background, run `npm run clean:sprite-backgrounds`, inspect the result, and rerun the audit.
 
-The cleanup command converts border-connected neutral checkerboard pixels into real PNG alpha. It intentionally does not erase painted or gradient backdrops because those should be re-exported from the source art.
+The cleanup command converts border-connected neutral checkerboard pixels into real PNG alpha. It intentionally does not erase painted or gradient backdrops because those should be re-exported from the source art. `npm run clean:vfx-backgrounds` does the same for the VFX sheets and softens each effect's edge.
+
+`npm run measure:sprites` measures where every pose actually sits on each fighter sheet (its bounds and where its feet are) and writes `src/game/spriteMetrics.generated.ts`. The renderer uses this to crop each pose, draw every animation at the same body size, and keep the feet on the ground, even when sheets were exported at different canvas sizes or poses drift off the frame grid. **Run it after adding or replacing any fighter sheet**; `npm run test:sprites` fails if the metrics are out of date.
 
 ## Controls
 
@@ -193,12 +200,26 @@ Sprite sheets are preloaded when a fighter is selected. During a match, press `V
 
 Read the full production checklist in [`docs/SPRITE_PRODUCTION_SPEC.md`](docs/SPRITE_PRODUCTION_SPEC.md). A copyable config with the complete upgraded animation set lives in [`docs/examples/upgraded-sprite-fighter.config.ts`](docs/examples/upgraded-sprite-fighter.config.ts).
 
+## Combos
+
+Any attack that connects (hit or blocked) can be cancelled into a stronger one before it finishes:
+
+- Light punch into heavy punch, kick or special
+- Kick into heavy punch or special
+- Heavy punch into special
+
+Hits that land while the opponent is still reeling count as a combo. Each extra hit does a little less damage and stun, so combos end on their own.
+
 ## Existing Fighters
 
 - `CHEETAH CHIEF`: `public/assets/fighters/fighter-1/`
 - `PARTY BOT`: `public/assets/fighters/fighter-2/`
 
-Both fighters include the full upgraded sprite set: portrait, dash, heavy punch, special, and knockdown. Combat timing and hitboxes remain distinct.
+- `BOG BOXER`: drawn in code by `src/game/proceduralFighter.ts`
+
+Both painted fighters include the full upgraded sprite set: portrait, dash, heavy punch, special, and knockdown. Cheetah Chief's submitted `hit.png` actually contains a kick, so its hit reaction reuses the two reeling poses from its KO sheet until a real hit sheet is supplied.
+
+BOG BOXER's 13 animations are posed from a small skeleton and drawn with Canvas 2D into sprite sheets when the match loads. They go through the same renderer, layout and animation code as the PNG fighters, so replacing it with painted art later only means pointing its animation `file` paths at PNGs and running `npm run measure:sprites`. It is faster than the others: every move takes 12% less time.
 
 ## Stage And VFX Assets
 

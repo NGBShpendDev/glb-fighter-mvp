@@ -1,5 +1,10 @@
 import type { FighterState, SpriteFighterId } from './types'
 import {
+  createProceduralPortrait,
+  proceduralFrameCount,
+  proceduralSheetPath,
+} from './proceduralFighter'
+import {
   SPRITE_ANIMATION_PRIORITY,
   type SpriteAnimationConfig,
   type SpriteAnimationName,
@@ -98,6 +103,15 @@ export type SpriteFighterConfig = {
   portraitPath?: string
   frameWidth?: number
   frameHeight?: number
+  /** World height of the idle pose. Code-drawn fighters set it; others measure it. */
+  characterHeight?: number
+  /**
+   * True when every sheet is drawn at the same pixel scale (code-drawn art), so poses
+   * keep their real relative sizes instead of being normalized per sheet.
+   */
+  uniformPixelScale?: boolean
+  /** Builds a portrait image URL at runtime (for code-drawn fighters). */
+  portraitFactory?: () => string
   originX: number
   originY: number
   animations: SpriteAnimationCatalog
@@ -296,10 +310,72 @@ const fighter2: SpriteFighterConfig = {
   },
 }
 
+// BOG BOXER is drawn in code (see proceduralFighter.ts); its sheets are generated at
+// runtime under `procedural:` paths and flow through the same renderer as PNG sheets.
+const proceduralAnimation = (
+  name: SpriteAnimationName,
+  fps: number,
+  loop: boolean,
+  tuning: Parameters<typeof animation>[6] = {},
+): SpriteAnimationConfig => ({
+  ...animation('fighter-3', name, proceduralFrameCount(name), fps, loop, name, tuning),
+  file: proceduralSheetPath('fighter-3', name),
+})
+
+const fighter3: SpriteFighterConfig = {
+  id: 'fighter-3',
+  name: 'BOG BOXER',
+  sourceFacing: 1,
+  scale: 2.7,
+  characterHeight: 2.62,
+  uniformPixelScale: true,
+  horizontalOffset: 0,
+  verticalOffset: 0,
+  originX: 0.5,
+  originY: 0,
+  portraitFactory: createProceduralPortrait,
+  animations: {
+    idle: proceduralAnimation('idle', 8, true),
+    walk: proceduralAnimation('walk', 12, true),
+    dash: proceduralAnimation('dash', 18, false),
+    jump: proceduralAnimation('jump', 10, false),
+    block: proceduralAnimation('block', 8, true),
+    lightPunch: proceduralAnimation('lightPunch', 16, false, {
+      hitFrames: [2, 3],
+      attackPhases: attackPhases([0, 1], [2, 3], [4, 5]),
+      soundEventFrame: 2,
+    }),
+    heavyPunch: proceduralAnimation('heavyPunch', 12, false, {
+      hitFrames: [3, 4],
+      attackPhases: attackPhases([0, 1, 2], [3, 4], [5, 6]),
+      soundEventFrame: 3,
+    }),
+    kick: proceduralAnimation('kick', 13, false, {
+      hitFrames: [3, 4],
+      attackPhases: attackPhases([0, 1, 2], [3, 4], [5, 6]),
+      soundEventFrame: 3,
+    }),
+    special: proceduralAnimation('special', 11, false, {
+      hitFrames: [4, 5],
+      attackPhases: attackPhases([0, 1, 2, 3], [4, 5], [6, 7]),
+      soundEventFrame: 4,
+    }),
+    hit: proceduralAnimation('hit', 11, false),
+    knockdown: proceduralAnimation('knockdown', 9, false, {
+      sequence: [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 4, 3, 2, 1, 0],
+    }),
+    ko: proceduralAnimation('ko', 7, false),
+    victory: proceduralAnimation('victory', 8, true),
+  },
+}
+
 export const SPRITE_FIGHTERS: Record<SpriteFighterId, SpriteFighterConfig> = {
   'fighter-1': fighter1,
   'fighter-2': fighter2,
+  'fighter-3': fighter3,
 }
+
+export const isProceduralSheet = (file: string) => file.startsWith('procedural:')
 
 export const SPRITE_FIGHTER_OPTIONS = Object.values(SPRITE_FIGHTERS)
 

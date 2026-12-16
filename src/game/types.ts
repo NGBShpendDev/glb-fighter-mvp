@@ -2,7 +2,7 @@ export type PlayerId = 'p1' | 'p2'
 export type MatchPhase = 'title' | 'fight' | 'paused' | 'ko'
 export type MatchResult = PlayerId | 'draw'
 export type AttackType = 'light' | 'heavy' | 'kick' | 'special'
-export type SpriteFighterId = 'fighter-1' | 'fighter-2'
+export type SpriteFighterId = 'fighter-1' | 'fighter-2' | 'fighter-3'
 export type P2ControlMode = 'ai-easy' | 'ai-medium' | 'ai-hard' | 'player'
 
 export type AttackState = {

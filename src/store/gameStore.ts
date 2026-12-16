@@ -97,6 +97,12 @@ const SPRITE_LOADOUTS: Record<SpriteFighterId, FighterLoadout> = {
     stats: { power: 88, speed: 58, defense: 78 },
     specialMove: 'RIOT BREAKER',
   },
+  'fighter-3': {
+    name: 'BOG BOXER',
+    spriteFighterId: 'fighter-3',
+    stats: { power: 66, speed: 94, defense: 58 },
+    specialMove: 'LILY PAD CANNON',
+  },
 }
 
 const loadoutFor = (spriteFighterId: SpriteFighterId): FighterLoadout => ({

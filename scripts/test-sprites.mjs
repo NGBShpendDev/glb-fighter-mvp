@@ -100,7 +100,8 @@ try {
 
   for (const [id, config] of Object.entries(SPRITE_FIGHTERS)) {
     const resolvedAnimations = resolveSpriteAnimations(config)
-    await access(`public/assets/fighters/${id}`)
+    const procedural = Object.values(config.animations).every((animation) => animation.file.startsWith('procedural:'))
+    if (!procedural) await access(`public/assets/fighters/${id}`)
     assert(config.scale > 0, `${id} sprite scale is positive`)
     assert(Math.abs(config.sourceFacing) === 1, `${id} declares a left- or right-facing source sprite direction`)
     assert(config.originX >= 0 && config.originX <= 1 && config.originY >= 0 && config.originY <= 1, `${id} exposes a normalized sprite pivot`)
@@ -114,7 +115,10 @@ try {
       `${id} config includes every required animation`,
     )
     assert(
-      expectedAnimations.every((name) => resolvedAnimations[name].file.startsWith('/assets/fighters/')),
+      expectedAnimations.every(
+        (name) =>
+          resolvedAnimations[name].file.startsWith(procedural ? `procedural:${id}/` : '/assets/fighters/'),
+      ),
       `${id} resolved animation paths use Vite public asset URLs`,
     )
     assert(

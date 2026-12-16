@@ -227,6 +227,23 @@ try {
   get().rematch()
   assert(get().round === 1 && get().roundWins.p1 === 0 && get().matchWinner === null, 'rematch resets the round count')
 
+  // BOG BOXER, the code-drawn third fighter, is selectable and plays by the same rules.
+  get().setFighterSprite('p1', 'fighter-3')
+  ready()
+  assert(get().fighters.p1.name === 'BOG BOXER' && get().fighters.p1.spriteFighterId === 'fighter-3', 'BOG BOXER can be picked as a fighter')
+  placeFightersInRange()
+  tap('KeyF')
+  for (let index = 0; index < 10 && get().fighters.p2.health === 100; index += 1) tick()
+  assert(get().fighters.p2.health < 100, 'BOG BOXER attacks connect through normal hitboxes')
+  tap('KeyF')
+  let frogJabTicks = 0
+  while (get().fighters.p1.attack && frogJabTicks < 40) {
+    tick()
+    frogJabTicks += 1
+  }
+  assert(frogJabTicks * 0.05 < 0.32, 'BOG BOXER throws moves faster than the other fighters')
+  get().setFighterSprite('p1', 'fighter-1')
+
   for (const mode of ['ai-easy', 'ai-medium', 'ai-hard']) {
     get().setP2ControlMode(mode)
     get().startMatch()

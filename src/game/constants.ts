@@ -127,5 +127,10 @@ export const CONTROLS: Record<
 }
 
 /** How long a fighter's attack lasts. Shared by the simulation and the sprite renderer. */
-export const getAttackDuration = (_fighter: { spriteFighterId: string }, type: AttackType) =>
-  ATTACKS[type].duration
+/** Faster fighters throw every move a little quicker. */
+const ATTACK_SPEED: Record<string, number> = {
+  'fighter-3': 0.88,
+}
+
+export const getAttackDuration = (fighter: { spriteFighterId: string }, type: AttackType) =>
+  ATTACKS[type].duration * (ATTACK_SPEED[fighter.spriteFighterId] ?? 1)

@@ -27,6 +27,10 @@ try {
   console.log('SPRITE ASSET REPORT')
   console.log('===================')
   for (const [fighterId, config] of Object.entries(SPRITE_FIGHTERS)) {
+    if (Object.values(config.animations).every((animation) => animation.file.startsWith('procedural:'))) {
+      console.log(`\n${config.name} (${fighterId})\n  Drawn in code at runtime (src/game/proceduralFighter.ts); no PNG sheets to audit.`)
+      continue
+    }
     const folder = `public/assets/fighters/${fighterId}`
     const files = await readdir(folder)
     const pngFiles = files.filter((file) => file.endsWith('.png')).sort()

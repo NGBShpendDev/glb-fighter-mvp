@@ -62,6 +62,7 @@ const median = (values: number[]) => {
 
 /** World height of the fighter's idle pose, which every other animation is sized against. */
 export const getCharacterWorldHeight = (config: SpriteFighterConfig) => {
+  if (config.characterHeight) return config.characterHeight
   const idle = getSpriteSheetMetrics(config.animations.idle.file)
   if (!idle) return config.scale
   const idleHeight = median(idle.frames.map(([, , top, bottom]) => bottom - top))
@@ -110,8 +111,11 @@ export const buildSpriteFrameLayouts = (
   }
 
   const tallest = Math.max(...metrics.frames.map(([, , top, bottom]) => bottom - top))
-  const unitsPerPixel =
-    (getCharacterWorldHeight(config) * POSE_HEIGHT[name] * (animation.scale ?? 1)) / tallest
+  const idleMetrics = config.uniformPixelScale ? getSpriteSheetMetrics(config.animations.idle.file) : undefined
+  const unitsPerPixel = idleMetrics
+    ? (getCharacterWorldHeight(config) * (animation.scale ?? 1)) /
+      median(idleMetrics.frames.map(([, , top, bottom]) => bottom - top))
+    : (getCharacterWorldHeight(config) * POSE_HEIGHT[name] * (animation.scale ?? 1)) / tallest
 
   return Array.from({ length: playback }, (_, index) => {
     const [left, right, top, bottom, footX] = metrics.frames[getSpriteSheetFrame(animation, index)]
