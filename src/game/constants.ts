@@ -111,3 +111,7 @@ export const CONTROLS: Record<
     special: 'KeyI',
   },
 }
+
+/** How long a fighter's attack lasts. Shared by the simulation and the sprite renderer. */
+export const getAttackDuration = (_fighter: { spriteFighterId: string }, type: AttackType) =>
+  ATTACKS[type].duration

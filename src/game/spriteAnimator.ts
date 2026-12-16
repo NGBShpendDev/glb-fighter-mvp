@@ -51,6 +51,12 @@ export type SpriteAnimationConfig = {
   originY?: number
   hitFrames?: number[]
   soundEventFrame?: number
+  /**
+   * Optional playback order of sheet frames. Lets an animation reuse or reorder
+   * poses from its sheet (for example a short hit reaction built from KO poses).
+   * Frame events, hit frames and cancel windows count playback steps.
+   */
+  sequence?: number[]
 }
 
 export type SpriteAnimatorSnapshot = {
@@ -73,14 +79,32 @@ export const SPRITE_ANIMATION_PRIORITY = {
   victory: 65,
 } as const
 
+/** Number of playback steps, which differs from the sheet's frame count when a sequence is set. */
+export const getSpritePlaybackLength = (animation: SpriteAnimationConfig) =>
+  animation.sequence?.length ?? animation.frameCount
+
+/** Maps a playback step to the frame on the sprite sheet. */
+export const getSpriteSheetFrame = (animation: SpriteAnimationConfig, playbackFrame: number) =>
+  animation.sequence?.[playbackFrame] ?? playbackFrame
+
 export const getSpriteFrameIndex = (animation: SpriteAnimationConfig, elapsed: number) => {
+  const length = getSpritePlaybackLength(animation)
   const frame = Math.floor(elapsed * animation.fps)
-  if (animation.loop) return frame % animation.frameCount
-  return Math.min(animation.frameCount - 1, frame)
+  if (animation.loop) return frame % length
+  return Math.min(length - 1, frame)
+}
+
+/**
+ * Frame of an attack animation for a move that is `elapsed` seconds into `duration`.
+ * Both the renderer and the hitboxes use this, so the frame you see is the frame that hits.
+ */
+export const getAttackFrameIndex = (animation: SpriteAnimationConfig, elapsed: number, duration: number) => {
+  const length = getSpritePlaybackLength(animation)
+  return Math.max(0, Math.min(length - 1, Math.floor((elapsed / duration) * length)))
 }
 
 export const isSpriteAnimationFinished = (animation: SpriteAnimationConfig, elapsed: number) =>
-  !animation.loop && elapsed >= animation.frameCount / animation.fps
+  !animation.loop && elapsed >= getSpritePlaybackLength(animation) / animation.fps
 
 export const hasSpriteFrameEvent = (
   animation: SpriteAnimationConfig,
@@ -120,6 +144,7 @@ export class SpriteAnimator {
   frameIndex = 0
   finished = false
   private lastStepRequest = 0
+  private lastProgress = -1
 
   constructor(initialAnimation: SpriteAnimationName) {
     this.animation = initialAnimation
@@ -128,6 +153,7 @@ export class SpriteAnimator {
   private enter(animationName: SpriteAnimationName, animation: SpriteAnimationConfig) {
     if (animationName === this.animation) return false
     this.animation = animationName
+    this.lastProgress = -1
     if (animation.restartOnEnter) {
       this.elapsed = 0
       this.frameIndex = 0
@@ -144,6 +170,7 @@ export class SpriteAnimator {
     paused,
     stepRequest,
     forcePreview = false,
+    progress,
   }: {
     animations: Record<SpriteAnimationName, SpriteAnimationConfig>
     desiredAnimation: SpriteAnimationName
@@ -152,13 +179,23 @@ export class SpriteAnimator {
     paused: boolean
     stepRequest: number
     forcePreview?: boolean
+    /**
+     * Gameplay progress (0..1) of the move the desired animation shows. When given,
+     * the frame follows the move's real timing instead of the sheet's FPS, so the
+     * visible punch always lines up with the active hitbox and ends with the move.
+     */
+    progress?: number
   }): SpriteAnimatorSnapshot {
     let current = animations[this.animation]
     const desired = animations[desiredAnimation]
     let entered = false
+    // A gameplay-driven move (an attack) ends when gameplay says so: never keep showing
+    // the old attack while the fighter is already walking or blocking again.
+    const currentIsGameplayDriven = this.lastProgress >= 0
 
     if (
       forcePreview ||
+      (currentIsGameplayDriven && desiredAnimation !== this.animation) ||
       canEnterSpriteAnimation(
         this.animation,
         current,
@@ -174,7 +211,24 @@ export class SpriteAnimator {
 
     const shouldStep = paused && stepRequest !== this.lastStepRequest
     this.lastStepRequest = stepRequest
-    if ((!frozen && !paused) || shouldStep) {
+    const driven = progress !== undefined && !forcePreview && desiredAnimation === this.animation
+    if (driven && progress < this.lastProgress - 1e-6) {
+      // The same move started again (for example two light punches in a row).
+      this.elapsed = 0
+      this.frameIndex = 0
+      this.finished = false
+      entered = true
+    }
+
+    if (driven && !paused) {
+      const length = getSpritePlaybackLength(current)
+      const clamped = Math.max(0, Math.min(1, progress))
+      this.lastProgress = clamped
+      this.elapsed = (clamped * length) / current.fps
+      this.frameIndex = Math.min(length - 1, Math.floor(clamped * length))
+      this.finished = clamped >= 1
+    } else if ((!frozen && !paused) || shouldStep) {
+      if (!driven) this.lastProgress = -1
       this.elapsed += shouldStep ? 1 / current.fps : delta
       this.finished = isSpriteAnimationFinished(current, this.elapsed)
       this.frameIndex = getSpriteFrameIndex(current, this.elapsed)

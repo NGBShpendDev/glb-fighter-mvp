@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import * as THREE from 'three'
-import { ATTACKS } from '../game/constants'
+import { getAttackDuration } from '../game/constants'
 import { getAttackHitbox, getHurtbox } from '../game/hitboxes'
 import type { PlayerId } from '../game/types'
 import { useGameStore } from '../store/gameStore'
@@ -56,8 +56,7 @@ export const FighterController = ({ id }: { id: PlayerId }) => {
     }
 
     if (fighter.attack) {
-      const spec = ATTACKS[fighter.attack.type]
-      const progress = fighter.attack.elapsed / spec.duration
+      const progress = fighter.attack.elapsed / getAttackDuration(fighter, fighter.attack.type)
       const pulse = Math.sin(progress * Math.PI)
       targetPosition.current.x =
         fighter.facing * pulse * (fighter.attack.type === 'special' ? 0.38 : 0.2)
@@ -109,7 +108,6 @@ export const FighterController = ({ id }: { id: PlayerId }) => {
       </group>
       {specialActive && (
         <group position={[0, 1.35, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <pointLight color={accent} intensity={3.4} distance={4} />
           <mesh>
             <torusGeometry args={[0.88, 0.045, 8, 30]} />
             <meshBasicMaterial color={accent} transparent opacity={0.72} />

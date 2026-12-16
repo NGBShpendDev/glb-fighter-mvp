@@ -1,6 +1,6 @@
-import { ATTACKS } from './constants'
+import { ATTACKS, getAttackDuration } from './constants'
 import { getSpriteAnimationConfig, SPRITE_FIGHTERS } from './spriteFighters'
-import { getSpriteFrameIndex, hasSpriteFrameEvent } from './spriteAnimator'
+import { getAttackFrameIndex, hasSpriteFrameEvent } from './spriteAnimator'
 import type { FighterState } from './types'
 
 export type Box = {
@@ -28,7 +28,11 @@ export const getAttackHitbox = (fighter: FighterState): Box | null => {
         ? 'heavyPunch'
         : fighter.attack.type
   const animation = getSpriteAnimationConfig(SPRITE_FIGHTERS[fighter.spriteFighterId], animationName)
-  const frameIndex = getSpriteFrameIndex(animation, fighter.attack.elapsed)
+  const frameIndex = getAttackFrameIndex(
+    animation,
+    fighter.attack.elapsed,
+    getAttackDuration(fighter, fighter.attack.type),
+  )
   if (!hasSpriteFrameEvent(animation, frameIndex, 'hitbox-active')) return null
 
   return {

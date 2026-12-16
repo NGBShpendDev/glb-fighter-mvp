@@ -9,6 +9,7 @@
     "test:game": "node scripts/test-game-state.mjs",
     "test:sprites": "node scripts/test-sprites.mjs",
     "audit:sprites": "node scripts/audit-sprite-assets.mjs",
+    "measure:sprites": "node scripts/measure-sprite-metrics.mjs",
     "clean:sprite-backgrounds": "node scripts/clean-sprite-backgrounds.mjs",
     "preview": "vite preview"
   },

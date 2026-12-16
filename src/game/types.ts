@@ -57,6 +57,8 @@ export type FighterState = {
   dashTime: number
   hitStun: number
   blockStun: number
+  /** Seconds left on the white hit flash. */
+  hitFlash: number
   ko: boolean
   victorious: boolean
   meter: number

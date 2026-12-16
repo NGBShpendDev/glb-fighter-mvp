@@ -1,15 +1,23 @@
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import type { PlayerId, SpriteAssetDiagnostic } from '../../game/types'
+import { getAttackDuration } from '../../game/constants'
+import type { FighterState, PlayerId, SpriteAssetDiagnostic } from '../../game/types'
 import {
   getSpriteAnimation,
   resolveSpriteAnimations,
+  type SpriteAnimationConfig,
+  type SpriteAnimationName,
   type SpriteFighterConfig,
 } from '../../game/spriteFighters'
-import { SpriteAnimator } from '../../game/spriteAnimator'
+import { getSpritePlaybackLength, SpriteAnimator } from '../../game/spriteAnimator'
+import {
+  buildSpriteFrameLayouts,
+  getCharacterWorldHeight,
+  type SpriteFrameLayout,
+} from '../../game/spriteLayout'
 import { useGameStore } from '../../store/gameStore'
-import { useSafeTexture } from '../assets/useSafeTexture'
+import { getCachedTexture, hasTextureFailed, loadTexture } from '../assets/useSafeTexture'
 
 const vertexShader = `
   varying vec2 vUv;
@@ -20,24 +28,27 @@ const vertexShader = `
   }
 `
 
+// uRect is the frame's rectangle on the sheet (u0, v0, u1, v1). Each pose is cropped to
+// its measured bounds, so neighbouring poses never bleed into the frame.
 const fragmentShader = `
   uniform sampler2D uMap;
-  uniform float uFrame;
-  uniform float uFrameCount;
-  uniform float uTextureWidth;
+  uniform vec4 uRect;
   uniform float uOpacity;
+  uniform float uFlash;
+  uniform vec3 uFlashColor;
+  uniform vec3 uRim;
+  uniform float uRimStrength;
   varying vec2 vUv;
 
   void main() {
-    float halfTexel = 0.5 / max(1.0, uTextureWidth);
-    float frameStart = uFrame / uFrameCount;
-    float frameEnd = (uFrame + 1.0) / uFrameCount;
-    vec2 atlasUv = vec2(mix(frameStart + halfTexel, frameEnd - halfTexel, vUv.x), vUv.y);
+    vec2 atlasUv = vec2(mix(uRect.x, uRect.z, vUv.x), mix(uRect.y, uRect.w, vUv.y));
     vec4 pixel = texture2D(uMap, atlasUv);
     float alpha = pixel.a * uOpacity;
-
     if (alpha < 0.035) discard;
-    gl_FragColor = vec4(pixel.rgb, alpha);
+    vec3 color = mix(pixel.rgb, uFlashColor, uFlash);
+    // Soft accent rim from the stage lights so fighters sit in the scene.
+    color += uRim * uRimStrength * smoothstep(0.35, 1.0, vUv.y) * 0.35;
+    gl_FragColor = vec4(color, alpha);
   }
 `
 
@@ -49,36 +60,36 @@ const createFallbackTexture = (accent: string) => {
 
   if (context) {
     context.clearRect(0, 0, 256, 256)
-    context.fillStyle = 'rgba(7, 10, 23, 0.42)'
-    context.beginPath()
-    context.ellipse(128, 232, 62, 13, 0, 0, Math.PI * 2)
-    context.fill()
     context.fillStyle = accent
     context.strokeStyle = '#f4f7ff'
     context.lineWidth = 8
     context.lineJoin = 'round'
     context.beginPath()
-    context.arc(128, 58, 31, 0, Math.PI * 2)
+    context.arc(128, 38, 31, 0, Math.PI * 2)
     context.fill()
     context.stroke()
-    context.fillRect(92, 91, 72, 84)
-    context.strokeRect(92, 91, 72, 84)
-    context.fillRect(56, 102, 38, 22)
-    context.strokeRect(56, 102, 38, 22)
-    context.fillRect(162, 102, 38, 22)
-    context.strokeRect(162, 102, 38, 22)
-    context.fillRect(96, 172, 24, 58)
-    context.strokeRect(96, 172, 24, 58)
-    context.fillRect(136, 172, 24, 58)
-    context.strokeRect(136, 172, 24, 58)
-    context.fillStyle = '#10192d'
-    context.fillRect(108, 51, 12, 8)
-    context.fillRect(136, 51, 12, 8)
+    context.fillRect(92, 71, 72, 84)
+    context.strokeRect(92, 71, 72, 84)
+    context.fillRect(56, 82, 38, 22)
+    context.strokeRect(56, 82, 38, 22)
+    context.fillRect(162, 82, 38, 22)
+    context.strokeRect(162, 82, 38, 22)
+    context.fillRect(96, 152, 24, 96)
+    context.strokeRect(96, 152, 24, 96)
+    context.fillRect(136, 152, 24, 96)
+    context.strokeRect(136, 152, 24, 96)
   }
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   return texture
+}
+
+/** How far through its move the fighter is, for gameplay-driven animations. */
+const getGameplayProgress = (fighter: FighterState, animation: SpriteAnimationName) => {
+  if (!fighter.attack) return undefined
+  if (!['lightPunch', 'heavyPunch', 'kick', 'special'].includes(animation)) return undefined
+  return fighter.attack.elapsed / getAttackDuration(fighter, fighter.attack.type)
 }
 
 export const SpriteFighter = ({
@@ -92,187 +103,176 @@ export const SpriteFighter = ({
   accent: string
   onStatus: (diagnostic: SpriteAssetDiagnostic) => void
 }) => {
-  const gameplayAnimation = useGameStore((state) => getSpriteAnimation(state.fighters[id]))
-  const previewAnimation = useGameStore((state) => state.spriteAnimationPreview)
   const showFrameBounds = useGameStore((state) => state.debugSpriteBounds)
   const showOrigin = useGameStore((state) => state.debugSpriteOrigin)
-  const desiredAnimation = previewAnimation ?? gameplayAnimation
-  const animator = useRef(new SpriteAnimator(desiredAnimation))
-  const [animationName, setAnimationName] = useState(desiredAnimation)
   const animations = useMemo(() => resolveSpriteAnimations(config), [config])
-  const animation = animations[animationName]
-  const loaded = useSafeTexture(animation.file)
-  const alternateAnimation = animation.fallbackAnimation
-    ? animations[animation.fallbackAnimation]
-    : undefined
-  const alternateLoaded = useSafeTexture(alternateAnimation?.file)
-  const frame = useRef(0)
-  const transition = useRef(1)
-  const visual = useRef<THREE.Group>(null)
+  const animator = useRef(new SpriteAnimator('idle'))
   const facing = useRef<THREE.Group>(null)
+  const sprite = useRef<THREE.Mesh>(null)
   const material = useRef<THREE.ShaderMaterial>(null)
-  const lastReportedFrame = useRef(-1)
+  const lastReport = useRef('')
+  const layoutCache = useRef(new Map<string, SpriteFrameLayout[]>())
   const fallbackTexture = useMemo(() => createFallbackTexture(accent), [accent])
-  const renderedSheet = loaded.texture ? animation : alternateLoaded.texture && alternateAnimation ? alternateAnimation : animation
-  const texture = loaded.texture ?? alternateLoaded.texture ?? fallbackTexture
-  const usingGeneratedFallback = texture === fallbackTexture
-  const usingAlternateSheet = !loaded.texture && Boolean(alternateLoaded.texture)
-  const renderedFrameCount = usingGeneratedFallback ? 1 : renderedSheet.frameCount
+  const characterHeight = useMemo(() => getCharacterWorldHeight(config), [config])
+  const flashColor = useMemo(() => new THREE.Color('#ffffff'), [])
   const uniforms = useMemo(
     () => ({
       uMap: { value: fallbackTexture as THREE.Texture },
-      uFrame: { value: 0 },
-      uFrameCount: { value: 1 },
-      uTextureWidth: { value: 1 },
+      uRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       uOpacity: { value: 1 },
+      uFlash: { value: 0 },
+      uFlashColor: { value: flashColor },
+      uRim: { value: new THREE.Color(accent) },
+      uRimStrength: { value: 0.4 },
     }),
-    [fallbackTexture],
+    [accent, fallbackTexture, flashColor],
   )
 
   useEffect(() => () => fallbackTexture.dispose(), [fallbackTexture])
 
+  // Start every sheet loading up front; the frame loop picks them up the moment they exist.
   useEffect(() => {
-    const activeUniforms = material.current?.uniforms ?? uniforms
-    activeUniforms.uMap.value = texture
-    activeUniforms.uFrame.value = 0
-    activeUniforms.uFrameCount.value = renderedFrameCount
-    activeUniforms.uTextureWidth.value = (texture.image as { width?: number } | undefined)?.width ?? 1
-    if (material.current) material.current.uniformsNeedUpdate = true
-  }, [renderedFrameCount, texture, uniforms, usingGeneratedFallback])
+    for (const animation of new Set(Object.values(animations).map((entry) => entry.file))) {
+      void loadTexture(animation).catch(() => undefined)
+    }
+  }, [animations])
 
-  useEffect(() => {
-    const message =
-      loaded.status === 'loaded'
-        ? `Loaded ${animation.file}`
-        : loaded.status === 'error'
-          ? usingAlternateSheet
-            ? `Missing ${animation.file}; using ${animation.fallbackAnimation} sheet fallback.`
-            : `Missing ${animation.file}; using fallback silhouette.`
-          : `Loading ${animation.file}`
-    onStatus({
-      animation: animationName,
-      filePath: animation.file,
-      status: loaded.status,
-      message,
-      frameIndex: frame.current,
-      frameCount: animation.frameCount,
-      fps: animation.fps,
-      usingFallback: usingGeneratedFallback || usingAlternateSheet,
-    })
-  }, [animation.fallbackAnimation, animation.file, animation.frameCount, animation.fps, animationName, loaded.status, onStatus, usingAlternateSheet, usingGeneratedFallback])
+  const getLayouts = (name: SpriteAnimationName, animation: SpriteAnimationConfig, texture: THREE.Texture) => {
+    const image = texture.image as { width?: number; height?: number } | undefined
+    const key = `${name}|${animation.file}|${image?.width ?? 0}x${image?.height ?? 0}`
+    let layouts = layoutCache.current.get(key)
+    if (!layouts) {
+      layouts = buildSpriteFrameLayouts(config, name, animation, {
+        width: image?.width ?? 1,
+        height: image?.height ?? 1,
+      })
+      layoutCache.current.set(key, layouts)
+    }
+    return layouts
+  }
 
   useFrame((_, delta) => {
     const state = useGameStore.getState()
     const fighter = state.fighters[id]
-    const activeUniforms = material.current?.uniforms ?? uniforms
     const frozen = state.phase === 'paused' || state.hitStop > 0
     const playbackDelta = delta * (state.slowMotion > 0 ? 0.34 : 1)
+    const desiredAnimation = state.spriteAnimationPreview ?? getSpriteAnimation(fighter)
     const snapshot = animator.current.update({
       animations,
-      desiredAnimation: state.spriteAnimationPreview ?? getSpriteAnimation(fighter),
+      desiredAnimation,
       delta: playbackDelta,
       frozen,
       paused: state.spriteAnimationPaused,
       stepRequest: state.spriteAnimationStepRequest,
       forcePreview: state.spriteAnimationPreview !== null,
+      progress: state.spriteAnimationPreview ? undefined : getGameplayProgress(fighter, desiredAnimation),
     })
-    if (snapshot.entered) {
-      transition.current = 0
-      lastReportedFrame.current = -1
-      activeUniforms.uFrame.value = 0
-      setAnimationName(snapshot.animation)
-    }
-    frame.current = snapshot.frameIndex
-    if (!frozen && !state.spriteAnimationPaused) {
-      transition.current = Math.min(1, transition.current + playbackDelta / 0.085)
+
+    // Everything below reads the animator's own animation, so the sheet, the frame and
+    // the layout always change together on the same rendered frame.
+    const name = snapshot.animation
+    const animation = animations[name]
+    let sheetName = name
+    let sheet = animation
+    let frame = snapshot.frameIndex
+    let texture = getCachedTexture(animation.file)
+    if (!texture && animation.fallbackAnimation) {
+      const alternate = animations[animation.fallbackAnimation]
+      const alternateTexture = getCachedTexture(alternate.file)
+      if (alternateTexture) {
+        texture = alternateTexture
+        sheetName = animation.fallbackAnimation
+        sheet = alternate
+        frame = Math.floor((frame * getSpritePlaybackLength(alternate)) / getSpritePlaybackLength(animation))
+      }
     }
 
-    if (!usingGeneratedFallback) {
-      activeUniforms.uFrame.value = Math.min(
-        renderedFrameCount - 1,
-        Math.floor((frame.current * renderedFrameCount) / animation.frameCount),
-      )
+    const mesh = sprite.current
+    // React Three Fiber may hand the material its own copy of the uniforms object.
+    const live = (material.current?.uniforms ?? uniforms) as typeof uniforms
+    if (mesh) {
+      if (texture) {
+        const layout = getLayouts(sheetName, sheet, texture)
+        const placement = layout[Math.min(layout.length - 1, frame)]
+        live.uMap.value = texture
+        live.uRect.value.set(placement.u0, placement.v0, placement.u1, placement.v1)
+        mesh.scale.set(placement.width, placement.height, 1)
+        mesh.position.set(placement.x, placement.y, 0.18)
+      } else {
+        live.uMap.value = fallbackTexture
+        live.uRect.value.set(0, 0, 1, 1)
+        const size = characterHeight * 1.08
+        mesh.scale.set(size, size, 1)
+        mesh.position.set(0, size * 0.5 - size * (8 / 256), 0.18)
+      }
     }
 
-    const sourceWidth = (texture.image as { width?: number } | undefined)?.width ?? 1
-    activeUniforms.uMap.value = texture
-    activeUniforms.uFrameCount.value = renderedFrameCount
-    activeUniforms.uTextureWidth.value = sourceWidth
+    live.uFlash.value = Math.min(0.85, Math.max(0, fighter.hitFlash) * 7)
+    live.uRimStrength.value = fighter.attack?.type === 'special' ? 1 : 0.4
     if (facing.current) facing.current.scale.x = fighter.facing * config.sourceFacing
 
-    if (state.debugSprites && frame.current !== lastReportedFrame.current) {
-      lastReportedFrame.current = frame.current
+    const status = texture
+      ? 'loaded'
+      : hasTextureFailed(animation.file)
+        ? 'error'
+        : 'loading'
+    const reportKey = `${name}|${status}|${texture === null}|${state.debugSprites ? snapshot.frameIndex : ''}`
+    if (reportKey !== lastReport.current) {
+      lastReport.current = reportKey
+      const usingFallback = sheet !== animation || !texture
       onStatus({
-        animation: animationName,
+        animation: name,
         filePath: animation.file,
-        status: loaded.status,
-        message: loaded.status === 'loaded' ? `Loaded ${animation.file}` : `Using safe fallback for ${animation.file}`,
-        frameIndex: frame.current,
-        frameCount: animation.frameCount,
+        status,
+        message:
+          status === 'loaded'
+            ? usingFallback
+              ? `Missing ${animation.file}; using ${sheetName} sheet fallback.`
+              : `Loaded ${animation.file}`
+            : status === 'error'
+              ? `Missing ${animation.file}; using fallback silhouette.`
+              : `Loading ${animation.file}`,
+        frameIndex: snapshot.frameIndex,
+        frameCount: getSpritePlaybackLength(animation),
         fps: animation.fps,
-        usingFallback: usingGeneratedFallback || usingAlternateSheet,
+        usingFallback,
       })
-    }
-
-    const ease = 1 - Math.pow(1 - transition.current, 3)
-    activeUniforms.uOpacity.value = 0.72 + ease * 0.28
-    if (visual.current) {
-      const settle = 0.94 + ease * 0.06
-      visual.current.scale.setScalar(settle)
-      visual.current.position.y = (1 - ease) * -0.045
     }
   })
 
-  const source = (usingGeneratedFallback ? undefined : texture.image) as { width?: number; height?: number } | undefined
-  const frameWidth = config.frameWidth ?? (source?.width ?? 1) / renderedSheet.frameCount
-  const frameHeight = config.frameHeight ?? source?.height ?? 1
-  const worldHeight = config.scale * (animation.scale ?? 1)
-  const worldWidth = worldHeight * (frameWidth / frameHeight)
-  const originX = animation.originX ?? config.originX
-  const originY = animation.originY ?? config.originY
-
   return (
-    <group
-      position={[
-        config.horizontalOffset + (animation.offsetX ?? 0),
-        config.verticalOffset + (animation.offsetY ?? 0),
-        0,
-      ]}
-      ref={facing}
-    >
-      <group ref={visual}>
-        <mesh position={[(0.5 - originX) * worldWidth, (0.5 - originY) * worldHeight, 0.18]} renderOrder={15}>
-          <planeGeometry args={[worldWidth, worldHeight]} />
-          <shaderMaterial
-            depthWrite={false}
-            fragmentShader={fragmentShader}
-            ref={material}
-            side={THREE.DoubleSide}
-            toneMapped={false}
-            transparent
-            uniforms={uniforms}
-            vertexShader={vertexShader}
-          />
-        </mesh>
+    <group ref={facing}>
+      <mesh ref={sprite} renderOrder={15}>
+        <planeGeometry args={[1, 1]} />
+        <shaderMaterial
+          depthWrite={false}
+          fragmentShader={fragmentShader}
+          ref={material}
+          side={THREE.DoubleSide}
+          toneMapped={false}
+          transparent
+          uniforms={uniforms}
+          vertexShader={vertexShader}
+        />
         {showFrameBounds && (
-          <mesh position={[(0.5 - originX) * worldWidth, (0.5 - originY) * worldHeight, 0.2]}>
-            <planeGeometry args={[worldWidth, worldHeight]} />
+          <mesh position={[0, 0, 0.02]}>
+            <planeGeometry args={[1, 1]} />
             <meshBasicMaterial color="#ffe05c" transparent opacity={0.8} wireframe />
           </mesh>
         )}
-        {showOrigin && (
-          <group position={[0, 0, 0.22]}>
-            <mesh>
-              <circleGeometry args={[0.07, 18]} />
-              <meshBasicMaterial color="#ff4f9a" />
-            </mesh>
-            <mesh position={[0, 0, -0.01]}>
-              <planeGeometry args={[worldWidth * 1.35, 0.018]} />
-              <meshBasicMaterial color="#60e8ff" />
-            </mesh>
-          </group>
-        )}
-      </group>
+      </mesh>
+      {showOrigin && (
+        <group position={[0, 0, 0.22]}>
+          <mesh>
+            <circleGeometry args={[0.07, 18]} />
+            <meshBasicMaterial color="#ff4f9a" />
+          </mesh>
+          <mesh position={[0, 0, -0.01]}>
+            <planeGeometry args={[characterHeight * 0.8, 0.018]} />
+            <meshBasicMaterial color="#60e8ff" />
+          </mesh>
+        </group>
+      )}
     </group>
   )
 }

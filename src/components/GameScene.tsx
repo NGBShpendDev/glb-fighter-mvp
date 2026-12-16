@@ -98,7 +98,6 @@ const Sparks = () => {
         const scale = 0.38 + burst * (spark.blocked ? 0.72 : isSpecial ? 1.75 : 1.2)
         return (
           <group key={spark.id} position={[spark.x, spark.y, 0.8]} scale={scale}>
-            <pointLight color={spark.color} intensity={spark.blocked ? 3.2 : isSpecial ? 10 : 6} distance={isSpecial ? 5 : 3} />
             <mesh scale={0.28 + burst * 0.34}>
               <sphereGeometry args={[0.34, 10, 10]} />
               <meshBasicMaterial color="#fff8cf" transparent opacity={(1 - progress) * 0.92} />

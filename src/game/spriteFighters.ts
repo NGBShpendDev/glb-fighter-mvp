@@ -7,7 +7,8 @@ import {
 } from './spriteAnimator'
 
 export type { SpriteAnimationConfig, SpriteAnimationName } from './spriteAnimator'
-export { SpriteAnimator, hasSpriteFrameEvent } from './spriteAnimator'
+export { SpriteAnimator, hasSpriteFrameEvent, getAttackFrameIndex, getSpritePlaybackLength } from './spriteAnimator'
+export { buildSpriteFrameLayouts, getCharacterWorldHeight, getSpriteSheetMetrics, POSE_HEIGHT } from './spriteLayout'
 
 export const REQUIRED_SPRITE_ANIMATIONS = [
   'idle',
@@ -122,6 +123,7 @@ const animation = (
       | 'soundEventFrame'
       | 'fallbackAnimation'
       | 'cancelWindows'
+      | 'sequence'
     >
   > = {},
 ): SpriteAnimationConfig => {
@@ -187,11 +189,9 @@ const fighter1: SpriteFighterConfig = {
     dash: animation('fighter-1', 'dash', 5, 16, false, 'dash', {
       fallbackAnimation: 'walk',
     }),
-    jump: animation('fighter-1', 'jump', 4, 9, false, 'jump', { offsetY: -0.03 }),
-    block: animation('fighter-1', 'block', 3, 7, true, 'block', { scale: 0.98 }),
+    jump: animation('fighter-1', 'jump', 4, 9, false),
+    block: animation('fighter-1', 'block', 3, 7, true),
     lightPunch: animation('fighter-1', 'lightPunch', 6, 15, false, 'light-punch', {
-      scale: 0.98,
-      offsetX: 0.05,
       hitFrames: [2, 3],
       attackPhases: attackPhases([0, 1], [2, 3], [4, 5]),
       soundEventFrame: 2,
@@ -223,12 +223,14 @@ const fighter1: SpriteFighterConfig = {
         fallbackAnimation: 'kick',
       }),
     },
-    hit: animation('fighter-1', 'hit', 3, 11, false, 'hit', { offsetY: -0.02 }),
+    // The submitted fighter-1 hit.png actually contains a kick, so the hit reaction
+    // reuses the two reeling poses at the start of the KO sheet.
+    hit: animation('fighter-1', 'hit', 6, 11, false, 'ko', { sequence: [0, 1, 1] }),
     knockdown: animation('fighter-1', 'knockdown', 6, 9, false, 'knockdown', {
       fallbackAnimation: 'ko',
     }),
-    ko: animation('fighter-1', 'ko', 6, 7, false, 'ko', { scale: 1.04, offsetY: -0.04 }),
-    victory: animation('fighter-1', 'victory', 4, 7, true, 'victory', { scale: 1.02 }),
+    ko: animation('fighter-1', 'ko', 6, 7, false),
+    victory: animation('fighter-1', 'victory', 4, 7, true),
   },
 }
 
@@ -249,11 +251,9 @@ const fighter2: SpriteFighterConfig = {
     dash: animation('fighter-2', 'dash', 5, 16, false, 'dash', {
       fallbackAnimation: 'walk',
     }),
-    jump: animation('fighter-2', 'jump', 4, 9, false, 'jump', { offsetY: -0.03 }),
-    block: animation('fighter-2', 'block', 3, 7, true, 'block', { scale: 0.98 }),
+    jump: animation('fighter-2', 'jump', 4, 9, false),
+    block: animation('fighter-2', 'block', 3, 7, true),
     lightPunch: animation('fighter-2', 'lightPunch', 6, 15, false, 'light-punch', {
-      scale: 0.98,
-      offsetX: 0.05,
       hitFrames: [2, 3],
       attackPhases: attackPhases([0, 1], [2, 3], [4, 5]),
       soundEventFrame: 2,
@@ -283,12 +283,12 @@ const fighter2: SpriteFighterConfig = {
         fallbackAnimation: 'kick',
       }),
     },
-    hit: animation('fighter-2', 'hit', 3, 11, false, 'hit', { offsetY: -0.02 }),
+    hit: animation('fighter-2', 'hit', 3, 11, false),
     knockdown: animation('fighter-2', 'knockdown', 6, 9, false, 'knockdown', {
       fallbackAnimation: 'ko',
     }),
-    ko: animation('fighter-2', 'ko', 6, 7, false, 'ko', { scale: 1.04, offsetY: -0.04 }),
-    victory: animation('fighter-2', 'victory', 4, 7, true, 'victory', { scale: 1.02 }),
+    ko: animation('fighter-2', 'ko', 6, 7, false),
+    victory: animation('fighter-2', 'victory', 4, 7, true),
   },
 }
 

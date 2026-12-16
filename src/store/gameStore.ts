@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { getP2AiInput, resetP2Ai } from '../game/ai'
-import { ARENA_LIMIT, ATTACKS, CONTROLS, GROUND_Y, ROUND_SECONDS } from '../game/constants'
+import { ARENA_LIMIT, ATTACKS, CONTROLS, getAttackDuration, GROUND_Y, ROUND_SECONDS } from '../game/constants'
 import { boxesOverlap, getAttackHitbox, getHurtbox } from '../game/hitboxes'
 import { ACTIVE_STAGE_ID } from '../game/stages'
 import { createVfxEvent, MAX_ACTIVE_VFX } from '../game/vfx'
@@ -61,6 +61,7 @@ const makeFighter = (
   dashTime: 0,
   hitStun: 0,
   blockStun: 0,
+  hitFlash: 0,
   ko: false,
   victorious: false,
   meter: 40,
@@ -238,6 +239,7 @@ const resolveHit = (
       vy: blocked ? defender.vy : Math.max(defender.vy, spec.knockback * 0.24),
       hitStun: blocked ? 0 : spec.stun,
       blockStun: blocked ? spec.blockStun : 0,
+      hitFlash: blocked ? 0.04 : 0.12,
       blocking: blocked,
       meter: clamp(defender.meter + (blocked ? 8 : 12), 0, 100),
     },
@@ -286,6 +288,7 @@ const stepFighter = (fighter: FighterState, input: FighterInput, delta: number) 
     ...fighter,
     hitStun: Math.max(0, fighter.hitStun - delta),
     blockStun: Math.max(0, fighter.blockStun - delta),
+    hitFlash: Math.max(0, fighter.hitFlash - delta),
     cooldown: Math.max(0, fighter.cooldown - delta),
     dashCooldown: Math.max(0, fighter.dashCooldown - delta),
     dashTime: Math.max(0, fighter.dashTime - delta),
@@ -303,7 +306,7 @@ const stepFighter = (fighter: FighterState, input: FighterInput, delta: number) 
   if (next.attack) {
     const elapsed = next.attack.elapsed + delta
     next.attack =
-      elapsed >= ATTACKS[next.attack.type].duration
+      elapsed >= getAttackDuration(next, next.attack.type)
         ? null
         : { ...next.attack, elapsed }
   }
