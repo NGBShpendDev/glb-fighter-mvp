@@ -1,6 +1,18 @@
 import { create } from 'zustand'
 import { getP2AiInput, resetP2Ai } from '../game/ai'
-import { ARENA_LIMIT, ATTACKS, CONTROLS, getAttackDuration, GROUND_Y, ROUND_SECONDS } from '../game/constants'
+import {
+  ARENA_LIMIT,
+  ATTACK_CANCELS,
+  ATTACKS,
+  CONTROLS,
+  getAttackDuration,
+  GROUND_Y,
+  INPUT_BUFFER_SECONDS,
+  KNOCKDOWN_SECONDS,
+  ROUND_END_SECONDS,
+  ROUND_SECONDS,
+  ROUNDS_TO_WIN,
+} from '../game/constants'
 import { boxesOverlap, getAttackHitbox, getHurtbox } from '../game/hitboxes'
 import { ACTIVE_STAGE_ID } from '../game/stages'
 import { createVfxEvent, MAX_ACTIVE_VFX } from '../game/vfx'
@@ -13,6 +25,7 @@ import type {
   FighterStats,
   HitSpark,
   MatchPhase,
+  MatchResult,
   P2ControlMode,
   PlayerId,
   SpriteAssetDiagnostic,
@@ -62,6 +75,10 @@ const makeFighter = (
   hitStun: 0,
   blockStun: 0,
   hitFlash: 0,
+  knockdown: 0,
+  combo: 0,
+  comboTimer: 0,
+  comboShown: 0,
   ko: false,
   victorious: false,
   meter: 40,
@@ -154,11 +171,34 @@ const faceOpponent = (fighter: FighterState, opponent: FighterState) =>
   fighter.attack ? fighter : { ...fighter, facing: opponent.x >= fighter.x ? 1 as const : -1 as const }
 
 const pressed = new Set<string>()
-const tapped = new Set<string>()
+/** Recent key presses and how long ago they happened, so a press made during hit stop
+ * or the last frames of a move still comes out instead of being dropped. */
+const tapped = new Map<string, number>()
 
 const clearInputState = () => {
   pressed.clear()
   tapped.clear()
+}
+
+const ageInputBuffer = (delta: number) => {
+  for (const [code, age] of tapped) {
+    if (age + delta > INPUT_BUFFER_SECONDS) tapped.delete(code)
+    else tapped.set(code, age + delta)
+  }
+}
+
+/** Forget the presses a fighter just acted on, so one press makes one move. */
+const consumeInputs = (id: PlayerId, previous: FighterState, next: FighterState) => {
+  const controls = CONTROLS[id]
+  const startedAttack = next.attack && next.attack.elapsed === 0 && next.attack !== previous.attack
+  if (startedAttack) {
+    tapped.delete(controls.light)
+    tapped.delete(controls.heavy)
+    tapped.delete(controls.kick)
+    tapped.delete(controls.special)
+  }
+  if (previous.grounded && !next.grounded) tapped.delete(controls.jump)
+  if (next.dashCooldown > previous.dashCooldown) tapped.delete(controls.dash)
 }
 
 type GameStore = {
@@ -177,6 +217,12 @@ type GameStore = {
   slowMotion: number
   roundIntro: number
   perfect: boolean
+  round: number
+  roundWins: Record<PlayerId, number>
+  /** Set once a player has won the match (best of three), or 'draw'. */
+  matchWinner: MatchResult | null
+  /** Seconds left before the next round starts after a KO. */
+  roundEndTimer: number
   soundEnabled: boolean
   debugHitboxes: boolean
   debugSprites: boolean
@@ -189,6 +235,7 @@ type GameStore = {
   nextVfxId: number
   startMatch: () => void
   rematch: () => void
+  startNextRound: () => void
   restartMatch: () => void
   returnToTitle: () => void
   togglePause: () => void
@@ -215,6 +262,7 @@ const resolveHit = (
   sparkId: number,
 ): { defender: FighterState; attacker: FighterState; spark: HitSpark; shake: number } | null => {
   if (!attacker.attack || attacker.attack.connected) return null
+  if (defender.knockdown > 0 || defender.ko) return null
   const attackBox = getAttackHitbox(attacker)
   if (!attackBox || !boxesOverlap(attackBox, getHurtbox(defender))) return null
 
@@ -223,23 +271,35 @@ const resolveHit = (
   const blocked = defender.blocking && isFacingHit && defender.grounded
   const powerScale = 0.84 + attacker.stats.power / 440
   const defenseScale = 1.1 - defender.stats.defense / 620
-  const rawDamage = Math.round(spec.damage * powerScale * defenseScale)
-  const damage = blocked ? Math.max(1, Math.round(rawDamage * 0.18)) : rawDamage
+  // A hit while the defender is still reeling continues the combo. Later hits in a combo
+  // do less damage and less stun, so combos end on their own.
+  const comboing = !blocked && (defender.hitStun > 0 || defender.knockdown > 0)
+  const combo = blocked ? 0 : comboing ? attacker.combo + 1 : 1
+  const comboScale = Math.max(0.5, 1 - 0.12 * (combo - 1))
+  const stunScale = Math.max(0.45, 1 - 0.14 * (combo - 1))
+  const rawDamage = Math.round(spec.damage * powerScale * defenseScale * comboScale)
+  const damage = blocked ? Math.max(1, Math.round(rawDamage * 0.18)) : Math.max(1, rawDamage)
+  const knockedDown = !blocked && attacker.attack.type === 'special'
 
   return {
     attacker: {
       ...attacker,
       attack: { ...attacker.attack, connected: true },
       meter: clamp(attacker.meter + (attacker.attack.type === 'special' ? 4 : 16), 0, 100),
+      combo,
+      comboShown: combo >= 2 ? combo : attacker.comboShown,
+      comboTimer: combo >= 2 ? 1.4 : attacker.comboTimer,
     },
     defender: {
       ...defender,
       health: clamp(defender.health - damage, 0, 100),
       vx: attacker.facing * spec.knockback * (blocked ? 0.28 : 1),
-      vy: blocked ? defender.vy : Math.max(defender.vy, spec.knockback * 0.24),
-      hitStun: blocked ? 0 : spec.stun,
+      vy: blocked ? defender.vy : Math.max(defender.vy, spec.knockback * (knockedDown ? 0.5 : 0.24)),
+      hitStun: blocked ? 0 : spec.stun * stunScale,
       blockStun: blocked ? spec.blockStun : 0,
       hitFlash: blocked ? 0.04 : 0.12,
+      knockdown: knockedDown ? KNOCKDOWN_SECONDS : 0,
+      attack: blocked ? defender.attack : null,
       blocking: blocked,
       meter: clamp(defender.meter + (blocked ? 8 : 12), 0, 100),
     },
@@ -282,13 +342,15 @@ const getAttackTap = (input: FighterInput): AttackType | null => {
 }
 
 const stepFighter = (fighter: FighterState, input: FighterInput, delta: number) => {
-  const stunned = fighter.hitStun > 0 || fighter.blockStun > 0
+  const stunned = fighter.hitStun > 0 || fighter.blockStun > 0 || fighter.knockdown > 0
   const attackTap = getAttackTap(input)
   let next = {
     ...fighter,
     hitStun: Math.max(0, fighter.hitStun - delta),
     blockStun: Math.max(0, fighter.blockStun - delta),
     hitFlash: Math.max(0, fighter.hitFlash - delta),
+    knockdown: Math.max(0, fighter.knockdown - delta),
+    comboTimer: Math.max(0, fighter.comboTimer - delta),
     cooldown: Math.max(0, fighter.cooldown - delta),
     dashCooldown: Math.max(0, fighter.dashCooldown - delta),
     dashTime: Math.max(0, fighter.dashTime - delta),
@@ -313,8 +375,20 @@ const stepFighter = (fighter: FighterState, input: FighterInput, delta: number) 
 
   const mayAct = !stunned && !next.attack
   const move = (input.moveRight ? 1 : 0) - (input.moveLeft ? 1 : 0)
+  // Cancel: once a move has connected (hit or blocked), its recovery can be cut short
+  // by a stronger move. This is what makes light > heavy > special combos possible.
+  const canCancel =
+    !stunned &&
+    next.attack !== null &&
+    next.attack.connected &&
+    attackTap !== null &&
+    ATTACK_CANCELS[next.attack.type].includes(attackTap)
 
-  if (mayAct && attackTap && next.cooldown <= 0 && next.meter >= ATTACKS[attackTap].meterCost) {
+  if (
+    attackTap &&
+    next.meter >= ATTACKS[attackTap].meterCost &&
+    ((mayAct && next.cooldown <= 0) || canCancel)
+  ) {
     const spec = ATTACKS[attackTap]
     next.attack = { type: attackTap, elapsed: 0, connected: false }
     next.cooldown = spec.cooldown
@@ -384,6 +458,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
   slowMotion: 0,
   roundIntro: 0,
   perfect: false,
+  round: 1,
+  roundWins: { p1: 0, p2: 0 },
+  matchWinner: null,
+  roundEndTimer: 0,
   soundEnabled: true,
   debugHitboxes: false,
   debugSprites: false,
@@ -410,6 +488,35 @@ export const useGameStore = create<GameStore>((set, get) => ({
       slowMotion: 0,
       roundIntro: 2.15,
       perfect: false,
+      round: 1,
+      roundWins: { p1: 0, p2: 0 },
+      matchWinner: null,
+      roundEndTimer: 0,
+    })
+  },
+
+  startNextRound: () => {
+    const state = get()
+    clearInputState()
+    resetP2Ai()
+    const fighters = freshFighters(state.loadout)
+    // Super meter carries over between rounds.
+    fighters.p1.meter = Math.max(fighters.p1.meter, state.fighters.p1.meter)
+    fighters.p2.meter = Math.max(fighters.p2.meter, state.fighters.p2.meter)
+    set({
+      phase: 'fight',
+      fighters,
+      timer: ROUND_SECONDS,
+      winner: null,
+      sparks: [],
+      vfx: [],
+      shake: 0,
+      hitStop: 0,
+      slowMotion: 0,
+      roundIntro: 2.15,
+      perfect: false,
+      round: state.round + 1,
+      roundEndTimer: 0,
     })
   },
 
@@ -431,6 +538,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
       slowMotion: 0,
       roundIntro: 0,
       perfect: false,
+      round: 1,
+      roundWins: { p1: 0, p2: 0 },
+      matchWinner: null,
+      roundEndTimer: 0,
     })
   },
 
@@ -484,7 +595,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       return
     }
     if (get().phase === 'paused') return
-    if (down && !pressed.has(code)) tapped.add(code)
+    if (down && !pressed.has(code)) tapped.set(code, 0)
     pressed.add(code)
   },
 
@@ -514,6 +625,17 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     if (state.hitStop > 0) {
       set({ sparks, vfx, slowMotion, hitStop: Math.max(0, state.hitStop - frameDelta) })
+      ageInputBuffer(frameDelta)
+      return
+    }
+
+    if (state.phase === 'ko' && state.matchWinner === null) {
+      const roundEndTimer = Math.max(0, state.roundEndTimer - frameDelta)
+      if (roundEndTimer === 0) {
+        get().startNextRound()
+        return
+      }
+      set({ sparks, vfx, slowMotion, roundEndTimer, shake: Math.max(0, state.shake - delta * 2.2) })
       tapped.clear()
       return
     }
@@ -537,6 +659,8 @@ export const useGameStore = create<GameStore>((set, get) => ({
         : getP2AiInput(state.p2ControlMode, state.fighters.p2, state.fighters.p1, delta)
     let p1 = stepFighter(state.fighters.p1, p1Input, delta)
     let p2 = stepFighter(state.fighters.p2, p2Input, delta)
+    consumeInputs('p1', state.fighters.p1, p1)
+    if (state.p2ControlMode === 'player') consumeInputs('p2', state.fighters.p2, p2)
     let nextVfxId = state.nextVfxId
     const spawnVfx = (
       kind: VfxKind,
@@ -562,7 +686,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
       }
       if (
         (next.attack?.type === 'heavy' || next.attack?.type === 'special') &&
-        previous.attack?.type !== next.attack.type
+        next.attack.elapsed === 0
       ) {
         const scale = next.attack.type === 'heavy' ? 0.76 : 1
         spawnVfx('energySlash', next.x + next.facing * 0.88, next.y + 1.32, next.facing, scale, 1.45)
@@ -605,18 +729,33 @@ export const useGameStore = create<GameStore>((set, get) => ({
       nextSparkId += 1
     }
 
+    // A combo ends once the opponent recovers.
+    if (p2.hitStun <= 0 && p2.knockdown <= 0 && p1.combo > 0) p1 = { ...p1, combo: 0 }
+    if (p1.hitStun <= 0 && p1.knockdown <= 0 && p2.combo > 0) p2 = { ...p2, combo: 0 }
+
     const timer = Math.max(0, state.timer - delta)
     let phase: MatchPhase = state.phase
     let winner: PlayerId | null = null
     let perfect = false
+    let roundWins = state.roundWins
+    let matchWinner: MatchResult | null = state.matchWinner
+    let roundEndTimer = state.roundEndTimer
 
     if (p1.health <= 0 || p2.health <= 0 || timer <= 0) {
       const knockout = p1.health <= 0 || p2.health <= 0
       winner = p1.health === p2.health ? null : p1.health > p2.health ? 'p1' : 'p2'
       phase = 'ko'
       perfect = winner !== null && (winner === 'p1' ? p1.health : p2.health) === 100
-      p1 = { ...p1, ko: winner !== 'p1', victorious: winner === 'p1', blocking: false }
-      p2 = { ...p2, ko: winner !== 'p2', victorious: winner === 'p2', blocking: false }
+      p1 = { ...p1, ko: winner !== 'p1', victorious: winner === 'p1', blocking: false, attack: null, knockdown: 0 }
+      p2 = { ...p2, ko: winner !== 'p2', victorious: winner === 'p2', blocking: false, attack: null, knockdown: 0 }
+      roundWins = {
+        p1: state.roundWins.p1 + (winner !== 'p2' ? 1 : 0),
+        p2: state.roundWins.p2 + (winner !== 'p1' ? 1 : 0),
+      }
+      if (roundWins.p1 >= ROUNDS_TO_WIN && roundWins.p2 >= ROUNDS_TO_WIN) matchWinner = 'draw'
+      else if (roundWins.p1 >= ROUNDS_TO_WIN) matchWinner = 'p1'
+      else if (roundWins.p2 >= ROUNDS_TO_WIN) matchWinner = 'p2'
+      roundEndTimer = ROUND_END_SECONDS
       if (knockout) {
         const defeated = p1.health <= 0 ? p1 : p2
         const victor = p1.health <= 0 ? p2 : p1
@@ -638,9 +777,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
       hitStop,
       slowMotion,
       perfect,
+      roundWins,
+      matchWinner,
+      roundEndTimer,
       nextSparkId,
       nextVfxId,
     })
-    tapped.clear()
+    ageInputBuffer(frameDelta)
   },
 }))

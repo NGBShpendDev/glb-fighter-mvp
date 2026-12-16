@@ -3,6 +3,20 @@ import type { AttackType, PlayerId } from './types'
 export const ARENA_LIMIT = 6.9
 export const GROUND_Y = 0.25
 export const ROUND_SECONDS = 60
+export const ROUNDS_TO_WIN = 2
+/** Pause between a round's KO and the next round's intro. */
+export const ROUND_END_SECONDS = 3.4
+/** How long a press is remembered while the fighter is busy (hit stop, recovery). */
+export const INPUT_BUFFER_SECONDS = 0.15
+export const KNOCKDOWN_SECONDS = 1.05
+
+/** Which attacks may cancel a move's recovery once it has hit (blocked or not). */
+export const ATTACK_CANCELS: Record<AttackType, AttackType[]> = {
+  light: ['heavy', 'kick', 'special'],
+  kick: ['heavy', 'special'],
+  heavy: ['special'],
+  special: [],
+}
 
 export const ATTACKS: Record<
   AttackType,
@@ -26,8 +40,8 @@ export const ATTACKS: Record<
     height: 0.75,
     offsetY: 1.45,
     damage: 6,
-    knockback: 2.5,
-    stun: 0.2,
+    knockback: 2.2,
+    stun: 0.34,
     blockStun: 0.12,
     cooldown: 0.28,
     spark: '#ffe46b',
@@ -40,7 +54,7 @@ export const ATTACKS: Record<
     offsetY: 1.55,
     damage: 12,
     knockback: 4.4,
-    stun: 0.36,
+    stun: 0.44,
     blockStun: 0.2,
     cooldown: 0.58,
     spark: '#ff8a30',
@@ -52,8 +66,8 @@ export const ATTACKS: Record<
     height: 0.72,
     offsetY: 0.86,
     damage: 10,
-    knockback: 3.8,
-    stun: 0.28,
+    knockback: 3.6,
+    stun: 0.4,
     blockStun: 0.18,
     cooldown: 0.48,
     spark: '#ffcf45',

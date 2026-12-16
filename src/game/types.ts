@@ -1,5 +1,6 @@
 export type PlayerId = 'p1' | 'p2'
 export type MatchPhase = 'title' | 'fight' | 'paused' | 'ko'
+export type MatchResult = PlayerId | 'draw'
 export type AttackType = 'light' | 'heavy' | 'kick' | 'special'
 export type SpriteFighterId = 'fighter-1' | 'fighter-2'
 export type P2ControlMode = 'ai-easy' | 'ai-medium' | 'ai-hard' | 'player'
@@ -59,6 +60,14 @@ export type FighterState = {
   blockStun: number
   /** Seconds left on the white hit flash. */
   hitFlash: number
+  /** Seconds left lying down after a knockdown; the fighter can't act or be hit. */
+  knockdown: number
+  /** Hits in this fighter's current combo against the opponent. */
+  combo: number
+  /** Seconds the last combo count stays on screen. */
+  comboTimer: number
+  /** Highest combo shown on screen (kept while comboTimer runs). */
+  comboShown: number
   ko: boolean
   victorious: boolean
   meter: number

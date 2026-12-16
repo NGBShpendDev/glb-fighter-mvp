@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { getAttackDuration } from '../../game/constants'
+import { getAttackDuration, KNOCKDOWN_SECONDS } from '../../game/constants'
 import type { FighterState, PlayerId, SpriteAssetDiagnostic } from '../../game/types'
 import {
   getSpriteAnimation,
@@ -85,8 +85,31 @@ const createFallbackTexture = (accent: string) => {
   return texture
 }
 
+const GHOST_COUNT = 4
+const GHOST_INTERVAL = 0.035
+const GHOST_LIFE = 0.2
+
+type Ghost = {
+  texture: THREE.Texture | null
+  rect: THREE.Vector4
+  width: number
+  height: number
+  x: number
+  y: number
+  flip: number
+  age: number
+}
+
+/** Fast or heavy moves leave tinted afterimages behind the fighter. */
+const wantsAfterimages = (fighter: FighterState) =>
+  fighter.attack?.type === 'heavy' ||
+  fighter.attack?.type === 'special' ||
+  fighter.dashTime > 0 ||
+  (fighter.knockdown > 0 && !fighter.grounded)
+
 /** How far through its move the fighter is, for gameplay-driven animations. */
 const getGameplayProgress = (fighter: FighterState, animation: SpriteAnimationName) => {
+  if (animation === 'knockdown' && fighter.knockdown > 0) return 1 - fighter.knockdown / KNOCKDOWN_SECONDS
   if (!fighter.attack) return undefined
   if (!['lightPunch', 'heavyPunch', 'kick', 'special'].includes(animation)) return undefined
   return fighter.attack.elapsed / getAttackDuration(fighter, fighter.attack.type)
@@ -129,6 +152,35 @@ export const SpriteFighter = ({
   )
 
   useEffect(() => () => fallbackTexture.dispose(), [fallbackTexture])
+
+  const ghosts = useRef<Ghost[]>(
+    Array.from({ length: GHOST_COUNT }, () => ({
+      texture: null,
+      rect: new THREE.Vector4(),
+      width: 1,
+      height: 1,
+      x: 0,
+      y: 0,
+      flip: 1,
+      age: GHOST_LIFE,
+    })),
+  )
+  const ghostMeshes = useRef<(THREE.Mesh | null)[]>([])
+  const ghostClock = useRef(0)
+  const nextGhost = useRef(0)
+  const ghostUniforms = useMemo(
+    () =>
+      Array.from({ length: GHOST_COUNT }, () => ({
+        uMap: { value: fallbackTexture as THREE.Texture },
+        uRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+        uOpacity: { value: 0 },
+        uFlash: { value: 0.65 },
+        uFlashColor: { value: new THREE.Color(accent) },
+        uRim: { value: new THREE.Color(accent) },
+        uRimStrength: { value: 0 },
+      })),
+    [accent, fallbackTexture],
+  )
 
   // Start every sheet loading up front; the frame loop picks them up the moment they exist.
   useEffect(() => {
@@ -209,7 +261,42 @@ export const SpriteFighter = ({
 
     live.uFlash.value = Math.min(0.85, Math.max(0, fighter.hitFlash) * 7)
     live.uRimStrength.value = fighter.attack?.type === 'special' ? 1 : 0.4
-    if (facing.current) facing.current.scale.x = fighter.facing * config.sourceFacing
+    const flip = fighter.facing * config.sourceFacing
+    if (facing.current) facing.current.scale.x = flip
+
+    // Afterimages: drop a snapshot of the current frame every few hundredths of a second
+    // during fast moves, then fade each one out where it was left.
+    const ghostDelta = frozen ? 0 : playbackDelta
+    ghostClock.current += ghostDelta
+    if (mesh && texture && wantsAfterimages(fighter) && ghostClock.current >= GHOST_INTERVAL) {
+      ghostClock.current = 0
+      const ghost = ghosts.current[nextGhost.current]
+      nextGhost.current = (nextGhost.current + 1) % GHOST_COUNT
+      ghost.texture = texture
+      ghost.rect.copy(live.uRect.value)
+      ghost.width = mesh.scale.x
+      ghost.height = mesh.scale.y
+      ghost.x = fighter.x + mesh.position.x * flip
+      ghost.y = fighter.y + mesh.position.y
+      ghost.flip = flip
+      ghost.age = 0
+    }
+    ghosts.current.forEach((ghost, index) => {
+      ghost.age += ghostDelta
+      const ghostMesh = ghostMeshes.current[index]
+      const ghostUniform = ((ghostMesh?.material as THREE.ShaderMaterial | undefined)?.uniforms ??
+        ghostUniforms[index]) as (typeof ghostUniforms)[number]
+      if (!ghostMesh) return
+      const life = 1 - ghost.age / GHOST_LIFE
+      ghostMesh.visible = life > 0 && ghost.texture !== null
+      if (!ghostMesh.visible || !ghost.texture) return
+      ghostUniform.uMap.value = ghost.texture
+      ghostUniform.uRect.value.copy(ghost.rect)
+      ghostUniform.uOpacity.value = life * 0.42
+      // Ghosts live in the fighter's local space, so undo the fighter's own position.
+      ghostMesh.position.set(ghost.x - fighter.x, ghost.y - fighter.y, 0.12 - index * 0.002)
+      ghostMesh.scale.set(ghost.width * ghost.flip, ghost.height, 1)
+    })
 
     const status = texture
       ? 'loaded'
@@ -241,6 +328,29 @@ export const SpriteFighter = ({
   })
 
   return (
+    <>
+    {ghostUniforms.map((ghostUniform, index) => (
+      <mesh
+        key={index}
+        ref={(node) => {
+          ghostMeshes.current[index] = node
+        }}
+        renderOrder={14}
+        visible={false}
+      >
+        <planeGeometry args={[1, 1]} />
+        <shaderMaterial
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          fragmentShader={fragmentShader}
+          side={THREE.DoubleSide}
+          toneMapped={false}
+          transparent
+          uniforms={ghostUniform}
+          vertexShader={vertexShader}
+        />
+      </mesh>
+    ))}
     <group ref={facing}>
       <mesh ref={sprite} renderOrder={15}>
         <planeGeometry args={[1, 1]} />
@@ -274,5 +384,6 @@ export const SpriteFighter = ({
         </group>
       )}
     </group>
+    </>
   )
 }

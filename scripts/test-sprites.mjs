@@ -144,15 +144,14 @@ try {
     heavyPunch: 7,
     kick: 7,
     special: 8,
-    hit: 3,
+    hit: 6, // reuses the 6-frame KO sheet; see the hit reaction test below
     knockdown: 6,
     ko: 6,
     victory: 4,
   }
   assert(
     Object.entries(expectedFighter1Frames).every(
-      ([name, frameCount]) =>
-        (fighter1.animations[name].sequence?.length ?? fighter1.animations[name].frameCount) === frameCount,
+      ([name, frameCount]) => fighter1.animations[name].frameCount === frameCount,
     ),
     'fighter-1 uses the submitted animation frame counts',
   )

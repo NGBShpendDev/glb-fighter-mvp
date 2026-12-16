@@ -167,6 +167,66 @@ try {
   get().returnToTitle()
   assert(get().phase === 'title', 'return to title resets the match flow')
 
+  // Combos: a connected light punch cancels into a heavy punch that hits while the
+  // opponent is still reeling. The heavy is pressed during hit stop, so this also
+  // checks that the input buffer keeps presses made while the game is frozen.
+  ready()
+  placeFightersInRange()
+  tap('KeyF')
+  for (let index = 0; index < 10 && get().fighters.p2.health === 100; index += 1) tick()
+  assert(get().hitStop > 0, 'light punch connects and freezes briefly before the follow-up')
+  const afterJab = get().fighters.p2.health
+  tap('KeyG')
+  for (let index = 0; index < 20 && get().fighters.p1.combo < 2; index += 1) tick()
+  assert(get().fighters.p1.attack?.type === 'heavy' || get().fighters.p1.combo >= 2, 'heavy punch pressed during hit stop is buffered and cancels the light punch')
+  assert(get().fighters.p1.combo === 2 && get().fighters.p2.health < afterJab, 'light into heavy is a true two-hit combo')
+  assert(get().fighters.p1.comboShown === 2 && get().fighters.p1.comboTimer > 0, 'combo counter shows the hit count')
+  tick(40)
+  assert(get().fighters.p1.combo === 0, 'combo resets once the opponent recovers')
+
+  ready()
+  tap('KeyG')
+  tick(2)
+  tap('KeyF')
+  for (let index = 0; index < 20 && get().fighters.p1.attack?.type === 'heavy'; index += 1) tick()
+  assert(get().fighters.p1.attack === null, 'a press made early in a long move expires instead of firing much later')
+
+  // Specials knock down; a knocked-down fighter can't be hit until they stand up.
+  ready()
+  placeFightersInRange()
+  useGameStore.setState((state) => ({ fighters: { ...state.fighters, p1: { ...state.fighters.p1, meter: 100 } } }))
+  tap('KeyR')
+  for (let index = 0; index < 30 && get().fighters.p2.knockdown === 0; index += 1) tick()
+  assert(get().fighters.p2.knockdown > 0, 'an unblocked special knocks the opponent down')
+  const downedHealth = get().fighters.p2.health
+  placeFightersInRange()
+  tick(14)
+  tap('KeyF')
+  tick(8)
+  assert(get().fighters.p2.health === downedHealth, 'a knocked-down fighter cannot be hit')
+  tick(30)
+  assert(get().fighters.p2.knockdown === 0, 'knocked-down fighters get back up')
+
+  // Best of three rounds.
+  ready()
+  placeFightersInRange()
+  useGameStore.setState((state) => ({ fighters: { ...state.fighters, p2: { ...state.fighters.p2, health: 1 } } }))
+  tap('KeyG')
+  tick(10)
+  assert(get().phase === 'ko' && get().roundWins.p1 === 1 && get().matchWinner === null, 'winning round one scores a round, not the match')
+  tick(90)
+  assert(get().phase === 'fight' && get().round === 2 && get().fighters.p2.health === 100, 'the next round starts automatically with full health')
+  tick(44)
+  placeFightersInRange()
+  useGameStore.setState((state) => ({ fighters: { ...state.fighters, p2: { ...state.fighters.p2, health: 1 } } }))
+  tap('KeyG')
+  tick(10)
+  assert(get().matchWinner === 'p1' && get().roundWins.p1 === 2, 'two round wins take the match')
+  tick(120)
+  assert(get().phase === 'ko' && get().round === 2, 'the match result stays up until a rematch')
+  get().rematch()
+  assert(get().round === 1 && get().roundWins.p1 === 0 && get().matchWinner === null, 'rematch resets the round count')
+
   for (const mode of ['ai-easy', 'ai-medium', 'ai-hard']) {
     get().setP2ControlMode(mode)
     get().startMatch()

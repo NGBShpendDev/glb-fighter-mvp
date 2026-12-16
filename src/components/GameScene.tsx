@@ -1,7 +1,7 @@
 import { Canvas, useFrame } from '@react-three/fiber'
 import { Suspense, useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { CONTROLS } from '../game/constants'
+import { CONTROLS, ROUND_END_SECONDS } from '../game/constants'
 import { useGameStore } from '../store/gameStore'
 import { FighterController } from './FighterController'
 import { StageManager } from './StageManager'
@@ -68,7 +68,7 @@ const CameraRig = () => {
   const focusTarget = useRef(new THREE.Vector3(0, 1.65, 0))
 
   useFrame(({ camera, clock }, delta) => {
-    const { fighters, shake } = useGameStore.getState()
+    const { fighters, shake, phase, winner, roundEndTimer, matchWinner } = useGameStore.getState()
     const midpoint = (fighters.p1.x + fighters.p2.x) / 2
     const distance = Math.abs(fighters.p1.x - fighters.p2.x)
     const airborneLift = Math.min(0.48, Math.max(fighters.p1.y, fighters.p2.y) * 0.16)
@@ -76,9 +76,23 @@ const CameraRig = () => {
     const jitterX = Math.sin(clock.elapsedTime * 92) * cameraShake
     const jitterY = Math.cos(clock.elapsedTime * 76) * cameraShake * 0.56
     const jitterZ = Math.sin(clock.elapsedTime * 128) * cameraShake * 0.34
-    const damping = 1 - Math.exp(-delta * 7)
-    target.current.set(midpoint + jitterX, 2.55 + airborneLift + jitterY, 11.35 + distance * 0.12 + jitterZ)
-    focusTarget.current.set(midpoint, 1.65 + airborneLift * 0.55, 0)
+    // KO close-up: for the first moments after a KO the camera pushes in on the fighter
+    // who went down, then eases back out for the result.
+    const koFocus =
+      phase === 'ko' && (matchWinner !== null || roundEndTimer > ROUND_END_SECONDS - 1.8)
+        ? winner
+          ? fighters[winner === 'p1' ? 'p2' : 'p1']
+          : null
+        : null
+    const damping = 1 - Math.exp(-delta * (koFocus ? 3.2 : 7))
+    if (koFocus) {
+      const towardWinner = winner ? Math.sign(fighters[winner].x - koFocus.x) * 0.6 : 0
+      target.current.set(koFocus.x + towardWinner + jitterX, 1.85 + jitterY, 7.4 + jitterZ)
+      focusTarget.current.set(koFocus.x + towardWinner, 1.05, 0)
+    } else {
+      target.current.set(midpoint + jitterX, 2.55 + airborneLift + jitterY, 11.35 + distance * 0.12 + jitterZ)
+      focusTarget.current.set(midpoint, 1.65 + airborneLift * 0.55, 0)
+    }
     focus.current.lerp(focusTarget.current, damping)
     camera.position.lerp(target.current, damping)
     camera.rotation.z = Math.sin(clock.elapsedTime * 104) * cameraShake * 0.008

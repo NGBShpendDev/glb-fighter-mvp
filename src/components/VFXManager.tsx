@@ -27,11 +27,9 @@ const fragmentShader = `
     vec2 atlasUv = (vec2(column, uGrid.y - row - 1.0) + vUv) / uGrid;
     vec4 pixel = texture2D(uMap, atlasUv);
 
-    float brightest = max(pixel.r, max(pixel.g, pixel.b));
-    float darkest = min(pixel.r, min(pixel.g, pixel.b));
-    float saturation = brightest - darkest;
-    float paleNeutral = smoothstep(0.82, 0.96, brightest) * (1.0 - smoothstep(0.025, 0.12, saturation));
-    float alpha = pixel.a * (1.0 - paleNeutral) * uOpacity;
+    // The sheets carry real alpha (see scripts/clean-vfx-backgrounds.mjs), so white-hot
+    // spark cores are kept instead of being keyed out with the old baked checkerboard.
+    float alpha = pixel.a * uOpacity;
 
     if (alpha < 0.035) discard;
     gl_FragColor = vec4(pixel.rgb, alpha);

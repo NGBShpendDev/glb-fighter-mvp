@@ -191,6 +191,130 @@ select {
   background: #7a263f;
 }
 
+.health-trail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, #fff3c4, #ff4f6e);
+  /* The trail waits, then drains, so each hit's damage is readable. */
+  transition: width 520ms cubic-bezier(0.4, 0, 0.2, 1) 380ms;
+}
+
+.fighter-hud--p2 .health-trail {
+  right: 0;
+  left: auto;
+  background: linear-gradient(270deg, #fff3c4, #ff4f6e);
+}
+
+.round-pips {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.round-pip {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #ffe470;
+  background: #10132a;
+  transform: rotate(45deg);
+}
+
+.round-pip--won {
+  background: #ffe470;
+  box-shadow: 0 0 10px #ffe470;
+  animation: pip-pop 380ms ease-out both;
+}
+
+@keyframes pip-pop {
+  from {
+    transform: rotate(45deg) scale(2.2);
+  }
+  to {
+    transform: rotate(45deg) scale(1);
+  }
+}
+
+.combo-counter {
+  position: absolute;
+  top: 26%;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  animation: combo-pop 260ms cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+
+.combo-counter--p1 {
+  left: 6%;
+}
+
+.combo-counter--p2 {
+  right: 6%;
+}
+
+.combo-counter b {
+  color: #ffe05c;
+  font-family: 'Anton', Impact, sans-serif;
+  font-size: 84px;
+  font-weight: 400;
+  line-height: 0.9;
+  text-shadow: 4px 4px #e42d50, 8px 8px #101629;
+}
+
+.combo-counter span {
+  color: #fff5dd;
+  font-family: 'Anton', Impact, sans-serif;
+  font-size: 24px;
+  letter-spacing: 0.24em;
+  text-shadow: 2px 2px #101629;
+}
+
+@keyframes combo-pop {
+  from {
+    opacity: 0;
+    transform: scale(1.8) rotate(-6deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+.round-result {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.round-result__word {
+  color: #ff3155;
+  font-family: 'Anton', Impact, sans-serif;
+  font-size: clamp(90px, 14vw, 170px);
+  line-height: 1;
+  text-shadow: 6px 6px #ffe05c, 11px 11px #101629;
+  animation: ko-slam 520ms cubic-bezier(0.2, 0.95, 0.3, 1.2) both;
+}
+
+.round-result__winner {
+  padding: 6px 22px;
+  background: linear-gradient(90deg, transparent, rgb(16 22 41 / 88%) 18%, rgb(16 22 41 / 88%) 82%, transparent);
+  color: #fff5dd;
+  font-family: 'Anton', Impact, sans-serif;
+  font-size: 30px;
+  letter-spacing: 0.12em;
+  animation: win-rise 520ms 700ms ease-out both;
+}
+
 .health-frame__shine {
   position: absolute;
   inset: 2px 0 auto;
@@ -894,6 +1018,21 @@ kbd {
   font-size: 56px;
   font-weight: 400;
   letter-spacing: 0.04em;
+}
+
+.super-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(circle at 50% 55%, transparent 20%, rgb(6 4 20 / 70%) 75%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+}
+
+.super-flash--active {
+  opacity: 1;
+  transition-duration: 60ms;
 }
 
 .impact-flash {

@@ -226,8 +226,10 @@ const fighter1: SpriteFighterConfig = {
     // The submitted fighter-1 hit.png actually contains a kick, so the hit reaction
     // reuses the two reeling poses at the start of the KO sheet.
     hit: animation('fighter-1', 'hit', 6, 11, false, 'ko', { sequence: [0, 1, 1] }),
+    // Played by gameplay progress: fall, lie still, then rise back up.
     knockdown: animation('fighter-1', 'knockdown', 6, 9, false, 'knockdown', {
       fallbackAnimation: 'ko',
+      sequence: [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 4, 3, 2, 1, 0],
     }),
     ko: animation('fighter-1', 'ko', 6, 7, false),
     victory: animation('fighter-1', 'victory', 4, 7, true),
@@ -284,8 +286,10 @@ const fighter2: SpriteFighterConfig = {
       }),
     },
     hit: animation('fighter-2', 'hit', 3, 11, false),
+    // Played by gameplay progress: fall, lie still, then rise back up.
     knockdown: animation('fighter-2', 'knockdown', 6, 9, false, 'knockdown', {
       fallbackAnimation: 'ko',
+      sequence: [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 4, 3, 2, 1, 0],
     }),
     ko: animation('fighter-2', 'ko', 6, 7, false),
     victory: animation('fighter-2', 'victory', 4, 7, true),
@@ -329,6 +333,7 @@ export const countSpriteAnimationFallbacks = (config: SpriteFighterConfig) =>
 export const getFighterVisualState = (fighter: FighterState) => {
   if (fighter.ko) return 'knocked out'
   if (fighter.victorious) return 'victory'
+  if (fighter.knockdown > 0) return 'knocked down'
   if (fighter.hitStun > 0) return 'hit stun'
   if (fighter.blockStun > 0) return 'block stun'
   if (fighter.blocking) return 'blocking'
@@ -341,6 +346,7 @@ export const getFighterVisualState = (fighter: FighterState) => {
 export const getSpriteAnimation = (fighter: FighterState): SpriteAnimationName => {
   if (fighter.ko) return 'ko'
   if (fighter.victorious) return 'victory'
+  if (fighter.knockdown > 0) return 'knockdown'
   if (fighter.hitStun > 0) return 'hit'
   if (fighter.blocking || fighter.blockStun > 0) return 'block'
   if (fighter.attack?.type === 'special') return 'special'
